@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acme Storefront — Live Widget Integration Demo</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+</head>
+<body class="bg-light">
+  <div class="container py-5">
+    <div class="card border-0 shadow-sm rounded-4 p-4 p-md-5 mx-auto" style="max-width: 680px;">
+      <span class="badge bg-primary-subtle text-primary w-auto align-self-start mb-2">Customer Website Simulation</span>
+      <h3 class="fw-bold">Test Your Embedded PulseDesk Chat Widget</h3>
+      <p class="text-muted">
+        Paste your Workspace <strong>Public Key</strong> from <em>Settings → Install Embeddable Customer Widget</em> below to mount the live chat bubble on this storefront.
+      </p>
+      <div class="input-group mb-3">
+        <input type="text" id="pkInput" class="form-control" placeholder="pk_live_..." />
+        <button class="btn btn-primary" id="mountBtn">Mount Live Widget</button>
+      </div>
+      <div class="small text-muted">
+        Try sending: <code>"What are your pricing plans?"</code> (triggers AI Agent), <code>"Do you have a discount?"</code> (triggers Automation Flow), or <code>"Speak to a human"</code> (triggers Human Handoff to your Inbox).
+      </div>
+    </div>
+  </div>
+  <script>
+    document.getElementById('mountBtn').addEventListener('click', () => {
+      const pk = document.getElementById('pkInput').value.trim();
+      if (!pk) return alert('Enter a valid pk_live_... key');
+      const existing = document.getElementById('pulsedesk-widget-root');
+      if (existing) existing.remove();
+      const s = document.createElement('script');
+      s.src = '/widget/pulsedesk-widget.js';
+      s.setAttribute('data-public-key', pk);
+      document.body.appendChild(s);
+    });
+  </script>
+</body>
+</html>

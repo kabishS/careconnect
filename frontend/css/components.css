@@ -1,0 +1,23 @@
+.kpi-card { background: var(--pd-surface); border: 1px solid var(--pd-border); border-radius: var(--pd-radius); padding: 1.2rem; box-shadow: var(--pd-shadow); transition: transform 0.15s ease; }
+.kpi-card:hover { transform: translateY(-2px); }
+.kpi-icon { width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; }
+.conv-item { padding: 0.85rem 1rem; border-bottom: 1px solid var(--pd-border); cursor: pointer; transition: background 0.12s ease; }
+.conv-item:hover { background: #f1f5f9; }
+.conv-item.active { background: var(--pd-primary-soft); border-left: 3px solid var(--pd-primary); }
+.msg-row { display: flex; flex-direction: column; margin-bottom: 0.9rem; max-width: 78%; }
+.msg-row.visitor { align-self: flex-start; }
+.msg-row.agent, .msg-row.bot { align-self: flex-end; margin-left: auto; }
+.msg-bubble { padding: 0.7rem 0.95rem; border-radius: 14px; font-size: 0.92rem; line-height: 1.45; word-break: break-word; }
+.msg-row.visitor .msg-bubble { background: #ffffff; border: 1px solid var(--pd-border); color: var(--pd-text); border-bottom-left-radius: 4px; }
+.msg-row.agent .msg-bubble { background: var(--pd-primary); color: #ffffff; border-bottom-right-radius: 4px; }
+.msg-row.bot .msg-bubble { background: #eef2ff; border: 1px solid #c7d2fe; color: #1e1b4b; border-bottom-right-radius: 4px; }
+.msg-row.internal-note { max-width: 88%; margin: 0.6rem auto; }
+.msg-row.internal-note .msg-bubble { background: var(--pd-note-bg); border: 1px solid var(--pd-note-border); color: #713f12; border-radius: 10px; }
+.flow-canvas { background-image: radial-gradient(#cbd5e1 1px, transparent 1px); background-size: 18px 18px; background-color: #f8fafc; border: 1px solid var(--pd-border); border-radius: var(--pd-radius); padding: 1.5rem; }
+.flow-node { background: #ffffff; border: 1px solid var(--pd-border); border-left: 4px solid var(--pd-primary); border-radius: 10px; padding: 0.9rem 1.1rem; max-width: 480px; margin: 0 auto; box-shadow: var(--pd-shadow); }
+.flow-node.trigger { border-left-color: #10b981; }
+.flow-connector { width: 2px; height: 24px; background: #94a3b8; margin: 0 auto; }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.status-dot.online { background: #10b981; }
+.status-dot.away { background: #f59e0b; }
+.status-dot.offline { background: #94a3b8; }
