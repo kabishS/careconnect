@@ -4,6 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { missingEnvVars } = require('./config/supabase');
 
 const authRoutes = require('./routes/auth');
 const dashboardRoutes = require('./routes/dashboard');
@@ -34,6 +35,19 @@ const widgetLimiter = rateLimit({
   max: 90,
   standardHeaders: true,
   legacyHeaders: false
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: missingEnvVars.length === 0, missingEnvVars });
+});
+
+app.use('/api', (req, res, next) => {
+  if (missingEnvVars.length > 0) {
+    return res.status(500).json({
+      error: `Server misconfigured: missing environment variable(s) ${missingEnvVars.join(', ')}. Add them in Vercel Project Settings -> Environment Variables and redeploy.`
+    });
+  }
+  next();
 });
 
 app.use('/api/auth', authRoutes);

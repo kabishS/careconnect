@@ -66,7 +66,13 @@
         body: JSON.stringify({ full_name: fullName, workspace_name: workspaceName })
       });
 
-      const bootData = await bootRes.json();
+      const rawText = await bootRes.text();
+      let bootData = {};
+      try {
+        bootData = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(`Server error (${bootRes.status}): ${rawText.slice(0, 160)}`);
+      }
       if (!bootRes.ok) throw new Error(bootData.error || 'Failed to bootstrap workspace');
 
       if (bootData.workspaces?.[0]?.id) {

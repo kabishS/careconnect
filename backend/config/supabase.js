@@ -6,17 +6,24 @@ const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
-  console.error('[FATAL] Missing SUPABASE_URL, SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY in .env');
-  process.exit(1);
+const missingEnvVars = [
+  !supabaseUrl && 'SUPABASE_URL',
+  !supabaseAnonKey && 'SUPABASE_ANON_KEY',
+  !supabaseServiceKey && 'SUPABASE_SERVICE_ROLE_KEY'
+].filter(Boolean);
+
+if (missingEnvVars.length > 0) {
+  console.error(`[CONFIG ERROR] Missing environment variables: ${missingEnvVars.join(', ')}`);
 }
 
-const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: { persistSession: false }
-});
+const supabaseAuth =
+  missingEnvVars.length === 0
+    ? createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false } })
+    : null;
 
-const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
-  auth: { persistSession: false }
-});
+const supabaseAdmin =
+  missingEnvVars.length === 0
+    ? createClient(supabaseUrl, supabaseServiceKey, { auth: { persistSession: false } })
+    : null;
 
-module.exports = { supabaseAuth, supabaseAdmin };
+module.exports = { supabaseAuth, supabaseAdmin, missingEnvVars };
