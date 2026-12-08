@@ -887,6 +887,24 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, [openPushReminder]);
 
+  // Keep lockscreen Web Push subscription synced whenever user unlocks / returns to PWA
+  useEffect(() => {
+    if (!user.id || !user.phone) return;
+    const syncNow = () => {
+      void syncExistingPushSubscription(user).then((ok) => setPushReady(ok));
+    };
+    syncNow();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user]);
+
   const clearMissedCallNotice = useCallback(() => setMissedCallNotice(null), []);
   const clearCallFeedbackNotice = useCallback(() => setCallFeedbackNotice(null), []);
   const clearIncomingScheduleNotice = useCallback(() => setIncomingScheduleNotice(null), []);

@@ -63,11 +63,57 @@ async function registerSubscriptionWithServer(
   return { ok: true, deviceCount: data.deviceCount };
 }
 
+function keysMatch(sub: PushSubscription, vapidKey: string): boolean {
+  const existing = sub.options?.applicationServerKey;
+  if (!existing) return false;
+  const expected = urlBase64ToUint8Array(vapidKey);
+  const actual = new Uint8Array(existing);
+  if (actual.length !== expected.length) return false;
+  for (let i = 0; i < actual.length; i += 1) {
+    if (actual[i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+export function isInsecureMobileHttp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return !window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
+}
+
+async function ensureFreshSubscription(): Promise<{ sub: PushSubscription | null; error?: string }> {
+  const reg = await navigator.serviceWorker.ready;
+  const vapidKey = await getVapidPublicKey();
+  if (!vapidKey) {
+    return { sub: null, error: 'Push server key unavailable.' };
+  }
+
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !keysMatch(sub, vapidKey)) {
+    await sub.unsubscribe().catch(() => undefined);
+    sub = null;
+  }
+
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidKey),
+    });
+  }
+
+  return { sub };
+}
+
 export async function enableLockscreenPush(
   user: UserProfile,
 ): Promise<{ ok: boolean; error?: string; deviceCount?: number }> {
   if (!user.phone) {
     return { ok: false, error: 'Sign in with your mobile number first.' };
+  }
+  if (isInsecureMobileHttp()) {
+    return {
+      ok: false,
+      error: 'Lockscreen push requires HTTPS (not http:// IP). Open your deployed HTTPS CareConnect URL.',
+    };
   }
   if (!isWebPushSupported()) {
     if (isIosBrowserWithoutPwaInstall()) {
@@ -90,36 +136,20 @@ export async function enableLockscreenPush(
     };
   }
 
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
+  const { sub, error } = await ensureFreshSubscription();
   if (!sub) {
-    const vapidKey = await getVapidPublicKey();
-    if (!vapidKey) {
-      return { ok: false, error: 'Push server key unavailable.' };
-    }
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidKey),
-    });
+    return { ok: false, error: error || 'Could not subscribe device.' };
   }
 
   return registerSubscriptionWithServer(user, sub);
 }
 
 export async function syncExistingPushSubscription(user: UserProfile): Promise<boolean> {
-  if (!user.phone || !isWebPushSupported()) return false;
+  if (!user.phone || !isWebPushSupported() || isInsecureMobileHttp()) return false;
   if (Notification.permission !== 'granted') return false;
   try {
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      const vapidKey = await getVapidPublicKey();
-      if (!vapidKey) return false;
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
-      });
-    }
+    const { sub } = await ensureFreshSubscription();
+    if (!sub) return false;
     const res = await registerSubscriptionWithServer(user, sub);
     return res.ok;
   } catch {

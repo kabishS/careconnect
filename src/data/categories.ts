@@ -113,6 +113,34 @@ export function getYesterdayDateStr(): string {
   return `${y}-${m}-${day}`;
 }
 
+export interface GroqVoiceOption {
+  id: string;
+  voiceName: 'autumn' | 'diana' | 'hannah';
+  label: string;
+  description: string;
+}
+
+export const GROQ_FEMALE_VOICES: GroqVoiceOption[] = [
+  {
+    id: 'groq:hannah',
+    voiceName: 'hannah',
+    label: 'Hannah (Groq AI Female — Warm & Gentle)',
+    description: 'Warm, caring family tone',
+  },
+  {
+    id: 'groq:autumn',
+    voiceName: 'autumn',
+    label: 'Autumn (Groq AI Female — Calm & Soothing)',
+    description: 'Soft, relaxed elder-care voice',
+  },
+  {
+    id: 'groq:diana',
+    voiceName: 'diana',
+    label: 'Diana (Groq AI Female — Clear & Bright)',
+    description: 'Crisp and friendly pronunciation',
+  },
+];
+
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultLanguage: 'en',
   fullScreenCallAlerts: true,

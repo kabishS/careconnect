@@ -2,12 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { BottomNav } from '../components/BottomNav';
 import { LanguageSelector } from '../components/LanguageSelector';
-import { SupabaseConnectCard } from '../components/SupabaseConnectCard';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META, RINGTONE_OPTIONS } from '../data/categories';
+import { CATEGORY_META, GROQ_FEMALE_VOICES, RINGTONE_OPTIONS } from '../data/categories';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
 import {
+  isInsecureMobileHttp,
   isIosBrowserWithoutPwaInstall,
   isWebPushSupported,
   triggerRemoteCallPush,
@@ -36,6 +36,8 @@ export const SettingsScreen: React.FC = () => {
   const [pushStatusText, setPushStatusText] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
+  const [groqTermsUrl, setGroqTermsUrl] = useState<string | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [previewingRingtone, setPreviewingRingtone] = useState<RingtoneId | null>(null);
   const [femaleVoices, setFemaleVoices] = useState<SpeechSynthesisVoice[]>(() =>
     speechService.getFemaleVoices(),
@@ -161,11 +163,6 @@ export const SettingsScreen: React.FC = () => {
             </div>
           </section>
 
-          {/* Supabase Connection Card */}
-          <section aria-label="Database Connection">
-            <SupabaseConnectCard compact />
-          </section>
-
           {/* Install PWA Banner if available */}
           {installPrompt && (
             <section aria-label="Install App">
@@ -274,9 +271,13 @@ export const SettingsScreen: React.FC = () => {
                       <span className="font-body text-body-md text-light-on-surface-variant">
                         {pushReady
                           ? 'Active — rings when screen is locked or app is closed'
-                          : isIosBrowserWithoutPwaInstall()
-                            ? 'iPhone: Add to Home Screen first to enable lockscreen alerts'
-                            : `Permission: ${notifPermission}`}
+                          : isInsecureMobileHttp()
+                            ? 'Open HTTPS link (not http:// IP) so mobile allows lockscreen alerts'
+                            : isIosBrowserWithoutPwaInstall()
+                              ? 'iPhone: Add to Home Screen first to enable lockscreen alerts'
+                              : notifPermission === 'granted'
+                                ? 'Notifications allowed — tap Enable to register this phone'
+                                : `Permission: ${notifPermission}`}
                       </span>
                     </div>
                     {isWebPushSupported() && !pushReady && (
@@ -319,12 +320,23 @@ export const SettingsScreen: React.FC = () => {
                   onChange={(e) => void updateSettings({ preferredVoice: e.target.value })}
                   className="w-full min-h-12 px-gutter-md rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-body text-body-md focus:border-light-primary focus:outline-none"
                 >
-                  <option value="auto-female">Auto Female Voice (Recommended)</option>
-                  {femaleVoices.map((v) => (
-                    <option key={v.name} value={v.name}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
+                  <option value="auto-female">Auto Female Voice (Groq Hannah + Local Care)</option>
+                  <optgroup label="Realistic AI Female Voices (Groq Free)">
+                    {GROQ_FEMALE_VOICES.map((gv) => (
+                      <option key={gv.id} value={gv.id}>
+                        {gv.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {femaleVoices.length > 0 && (
+                    <optgroup label="Device / Browser Female Voices">
+                      {femaleVoices.map((v) => (
+                        <option key={v.name} value={v.name}>
+                          {v.name} ({v.lang})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
 
@@ -362,30 +374,59 @@ export const SettingsScreen: React.FC = () => {
               </label>
 
               <div className="flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant/40">
-                <span className="font-body text-body-md text-light-on-surface-variant">
-                  {voiceTestStatus || 'Test voice clarity in selected language'}
-                </span>
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span className="font-body text-body-md text-light-on-surface-variant">
+                    {voiceTestStatus || 'Test voice clarity in selected language'}
+                  </span>
+                  {groqTermsUrl && (
+                    <a
+                      href={groqTermsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-label text-label-sm text-light-primary underline"
+                    >
+                      Open Groq Console &rarr; Accept Orpheus Terms
+                    </a>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     void (async () => {
+                      let needsTermsNotice = false;
                       const sampleLocalized = CATEGORY_META.medicine.buildMessageByLang(
                         settings.defaultLanguage,
                         user.name.split(/\s+/)[0] || 'Friend',
                       );
+                      const sampleEnglish =
+                        'Hello! CareConnect realistic female voice reminder is ready for your family.';
+                      const sampleText =
+                        settings.defaultLanguage === 'en' ? sampleEnglish : sampleLocalized;
                       speechService.setPreferredVoice(settings.preferredVoice);
-                      const res = await speechService.speak({
+                      const res = await speechService.speakHumanVoice({
+                        text: sampleText,
+                        englishFallbackText: sampleEnglish,
                         language: settings.defaultLanguage,
                         speed: settings.speakingSpeed,
-                        textEn: 'Hello! CareConnect female voice reminder is ready for your family.',
-                        textTa: sampleLocalized,
+                        loudspeaker: settings.autoSpeakerphone,
                         onStart: () => setVoiceTestStatus('Playing female voice sample...'),
-                        onEnd: () => setVoiceTestStatus(null),
+                        onEnd: () => {
+                          if (!needsTermsNotice) setVoiceTestStatus(null);
+                        },
                       });
                       if (!res.supported) {
                         setVoiceTestStatus('Speech synthesis is not supported in this browser.');
-                      } else if (res.voiceName) {
-                        setVoiceTestStatus(`Speaking with: ${res.voiceName}`);
+                      } else if (res.groqTermsUrl) {
+                        needsTermsNotice = true;
+                        setGroqTermsUrl(res.groqTermsUrl);
+                        setVoiceTestStatus(
+                          `Accept Groq Orpheus terms once to unlock realistic AI voice (fallback: ${res.voiceName || 'device voice'}).`,
+                        );
+                      } else {
+                        setGroqTermsUrl(null);
+                        if (res.voiceName) {
+                          setVoiceTestStatus(`Speaking with: ${res.voiceName}`);
+                        }
                       }
                     })();
                   }}
@@ -463,7 +504,7 @@ export const SettingsScreen: React.FC = () => {
           <section className="pt-gutter-xs">
             <button
               type="button"
-              onClick={logout}
+              onClick={() => setShowLogoutConfirm(true)}
               className="w-full min-h-14 rounded-md bg-light-error text-light-on-error shadow-sm font-label text-label-lg flex items-center justify-center gap-gutter-sm hover:opacity-90"
             >
               <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
@@ -471,11 +512,61 @@ export const SettingsScreen: React.FC = () => {
               </span>
               <span>Log Out</span>
             </button>
+            <p className="mt-gutter-sm text-center font-mono text-label-sm text-light-on-surface-variant">
+              v.0.02
+            </p>
           </section>
         </main>
 
         <BottomNav current="settings" />
       </div>
+
+      {showLogoutConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-confirm-title"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center px-page-margin"
+        >
+          <div className="w-full max-w-[340px] rounded-xl bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl p-gutter-lg flex flex-col gap-gutter-md">
+            <div className="flex items-center gap-gutter-sm">
+              <div className="w-10 h-10 rounded-full bg-light-error-container text-light-on-error-container flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                  logout
+                </span>
+              </div>
+              <div>
+                <h2 id="logout-confirm-title" className="font-title text-title-lg text-light-on-surface">
+                  Confirm Logout
+                </h2>
+                <p className="font-body text-body-md text-light-on-surface-variant">
+                  Are you sure you want to log out{user.name ? ` of ${user.name}` : ''}?
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-sm pt-gutter-xs">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="min-h-12 rounded-md bg-light-surface-container-low text-light-on-surface font-label text-label-md hover:bg-light-surface-container-high"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  logout();
+                }}
+                className="min-h-12 rounded-md bg-light-error text-light-on-error font-label text-label-md hover:opacity-90"
+              >
+                Yes, Log Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

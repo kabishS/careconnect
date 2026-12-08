@@ -74,7 +74,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   const [isPreparing, setIsPreparing] = useState(false);
   const [conversationResolved, setConversationResolved] = useState(false);
   const [handsFreeMic, setHandsFreeMic] = useState(true);
-  const [loudspeaker, setLoudspeaker] = useState(settings.autoSpeakerphone);
+  const [loudspeaker, setLoudspeaker] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
 
   const [spokenMessage, setSpokenMessage] = useState(fallbackMessage);
@@ -437,7 +437,8 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     const next = !loudspeaker;
     setLoudspeaker(next);
     loudspeakerRef.current = next;
-    if (isSpeaking) {
+    void speechService.setEarpieceMode(!next);
+    if (isSpeaking && !speechService.isPlayingDirectAudio()) {
       void playSpokenMessage(spokenMessage, activeCallLanguage, next, !conversationResolved);
     }
   };

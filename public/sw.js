@@ -1,4 +1,4 @@
-const CACHE_NAME = 'careconnect-pwa-v2';
+const CACHE_NAME = 'careconnect-pwa-v3';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-maskable.svg'];
 
 self.addEventListener('install', (event) => {
@@ -83,14 +83,14 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      const visibleClient = clients.find((c) => c.visibilityState === 'visible');
-      if (visibleClient && !data.forceNotification) {
-        visibleClient.postMessage({
-          type: 'CARECONNECT_INCOMING_CALL',
-          reminderId,
-          autoAccept: false,
-        });
-        return undefined;
+      for (const client of clients) {
+        if (client.visibilityState === 'visible') {
+          client.postMessage({
+            type: 'CARECONNECT_INCOMING_CALL',
+            reminderId,
+            autoAccept: false,
+          });
+        }
       }
 
       const notifTitle = `Incoming Call from ${callerName}`;
@@ -105,7 +105,8 @@ self.addEventListener('push', (event) => {
         tag: reminderId ? `careconnect-call-${reminderId}` : 'careconnect-call',
         renotify: true,
         requireInteraction: true,
-        vibrate: [500, 250, 500, 250, 500],
+        silent: false,
+        vibrate: [600, 200, 600, 200, 600, 200, 800],
         data: {
           reminderId,
         },

@@ -1,4 +1,4 @@
-import { getLanguageOption } from '../data/categories';
+import { getLanguageOption, GROQ_FEMALE_VOICES } from '../data/categories';
 import { VoiceLanguage } from '../types';
 import { fetchHumanTtsAudioUrl } from './groqVoiceService';
 
@@ -8,6 +8,7 @@ export interface SpeechResult {
   usedNeuralOrpheus?: boolean;
   usedEnglishFallback?: boolean;
   voiceName?: string;
+  groqTermsUrl?: string;
 }
 
 const MALE_VOICE_KEYWORDS = [
@@ -85,6 +86,7 @@ class SpeechService {
   private activeAudio: HTMLAudioElement | null = null;
   private activeObjectUrl: string | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private communicationStream: MediaStream | null = null;
   private keepAliveTimer: number | null = null;
   private speakTimer: number | null = null;
   private currentPlaybackToken = 0;
@@ -101,7 +103,11 @@ class SpeechService {
   }
 
   setPreferredVoice(voiceName?: string): void {
-    this.preferredVoiceName = voiceName || 'auto-female';
+    const next = voiceName || 'auto-female';
+    if (next !== this.preferredVoiceName || next.startsWith('groq:')) {
+      this.orpheusDisabled = false;
+    }
+    this.preferredVoiceName = next;
   }
 
   private loadVoices(): void {
@@ -195,8 +201,13 @@ class SpeechService {
     const effectiveLang = hasNativeScript ? lang : 'en';
     const targetBcp47 = hasNativeScript ? getLanguageOption(lang).speechLang.toLowerCase() : 'en-in';
 
-    // If user explicitly picked a female voice in Settings, use it (unless native script requires another)
-    if (!hasNativeScript && this.preferredVoiceName && this.preferredVoiceName !== 'auto-female') {
+    // If user explicitly picked a device female voice in Settings, use it (unless native script requires another)
+    if (
+      !hasNativeScript &&
+      this.preferredVoiceName &&
+      this.preferredVoiceName !== 'auto-female' &&
+      !this.preferredVoiceName.startsWith('groq:')
+    ) {
       const explicit = voices.find((v) => v.name === this.preferredVoiceName && !isMaleVoice(v));
       if (explicit) return explicit;
     }
@@ -226,7 +237,56 @@ class SpeechService {
     return candidates[0];
   }
 
-  private async tryRouteToEarpiece(audio: HTMLAudioElement): Promise<void> {
+  isPlayingDirectAudio(): boolean {
+    return Boolean(this.activeAudio && !this.activeAudio.paused);
+  }
+
+  private releaseCommunicationStream(): void {
+    if (this.communicationStream) {
+      try {
+        this.communicationStream.getTracks().forEach((track) => track.stop());
+      } catch {
+        // Ignore
+      }
+      this.communicationStream = null;
+    }
+  }
+
+  async setEarpieceMode(enabled: boolean): Promise<void> {
+    if (enabled) {
+      if (
+        !this.communicationStream &&
+        typeof navigator !== 'undefined' &&
+        navigator.mediaDevices?.getUserMedia
+      ) {
+        try {
+          // Requesting voice-call mic constraints prompts Android/iOS browsers to enter MODE_IN_COMMUNICATION (earpiece routing).
+          this.communicationStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+        } catch {
+          // Permission denied or unsupported; continue with audio playback
+        }
+      }
+      if (this.activeAudio) {
+        this.activeAudio.volume = 0.65;
+        await this.tryRouteOutput(this.activeAudio, true);
+      }
+    } else {
+      this.releaseCommunicationStream();
+      if (this.activeAudio) {
+        this.activeAudio.volume = 1.0;
+        await this.tryRouteOutput(this.activeAudio, false);
+      }
+    }
+  }
+
+  private async tryRouteOutput(audio: HTMLAudioElement, preferEarpiece: boolean): Promise<void> {
     const sinkCapable = audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
     if (typeof sinkCapable.setSinkId !== 'function' || !navigator.mediaDevices?.enumerateDevices) {
       return;
@@ -234,11 +294,20 @@ class SpeechService {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter((d) => d.kind === 'audiooutput');
-      const earpiece =
-        outputs.find((d) => /earpiece|handset|receiver|communications/i.test(d.label)) ||
-        outputs.find((d) => d.deviceId === 'communications');
-      if (earpiece) {
-        await sinkCapable.setSinkId(earpiece.deviceId);
+      if (preferEarpiece) {
+        const earpiece =
+          outputs.find((d) => /earpiece|handset|receiver|communications/i.test(d.label)) ||
+          outputs.find((d) => d.deviceId === 'communications');
+        if (earpiece) {
+          await sinkCapable.setSinkId(earpiece.deviceId);
+        }
+      } else {
+        const speaker =
+          outputs.find((d) => /speaker/i.test(d.label)) ||
+          outputs.find((d) => d.deviceId === 'default');
+        if (speaker) {
+          await sinkCapable.setSinkId(speaker.deviceId);
+        }
       }
     } catch {
       // Browser restricts sink switching
@@ -265,6 +334,7 @@ class SpeechService {
   stop(): void {
     this.currentPlaybackToken += 1;
     this.clearKeepAlive();
+    this.releaseCommunicationStream();
     if (this.speakTimer !== null) {
       window.clearTimeout(this.speakTimer);
       this.speakTimer = null;
@@ -304,21 +374,41 @@ class SpeechService {
     const { text, englishFallbackText, language, speed, loudspeaker, onStart, onEnd } = params;
     this.stop();
     const token = this.currentPlaybackToken;
-    const volume = loudspeaker ? 1.0 : 0.78;
+    const volume = loudspeaker ? 1.0 : 0.65;
 
     if (!text.trim()) {
       onEnd?.();
       return { supported: true, hasNativeVoice: this.hasVoiceForLanguage(language) };
     }
 
-    // Attempt Groq Orpheus female voice ('tara') for English if enabled
-    if (language === 'en' && !this.orpheusDisabled && this.preferredVoiceName === 'auto-female') {
-      const result = await fetchHumanTtsAudioUrl(text);
+    await this.setEarpieceMode(!loudspeaker);
+    if (token !== this.currentPlaybackToken) {
+      return { supported: true, hasNativeVoice: true };
+    }
+
+    // Attempt Groq Orpheus realistic female voices for auto-female (English) or explicit groq:<name>
+    const isExplicitGroq = this.preferredVoiceName.startsWith('groq:');
+    const groqMatch =
+      (isExplicitGroq
+        ? GROQ_FEMALE_VOICES.find((v) => v.id === this.preferredVoiceName)
+        : undefined) || GROQ_FEMALE_VOICES.find((v) => v.voiceName === 'hannah');
+    const hasNativeScript = /[^\x00-\x7F]/.test(text);
+    const shouldUseGroq =
+      !this.orpheusDisabled &&
+      !hasNativeScript &&
+      (isExplicitGroq || (this.preferredVoiceName === 'auto-female' && language === 'en'));
+
+    let groqTermsUrl: string | undefined;
+    if (shouldUseGroq && groqMatch) {
+      const result = await fetchHumanTtsAudioUrl(text, groqMatch.voiceName);
       if (token !== this.currentPlaybackToken) {
         if (result.url) URL.revokeObjectURL(result.url);
         return { supported: true, hasNativeVoice: true };
       }
       if (!result.url) {
+        if (result.termsUrl) {
+          groqTermsUrl = result.termsUrl;
+        }
         if (result.unavailable) {
           this.orpheusDisabled = true;
         }
@@ -327,9 +417,7 @@ class SpeechService {
           const audio = new Audio(result.url);
           audio.volume = volume;
           audio.playbackRate = speed === 'calm' ? 0.95 : 1.02;
-          if (!loudspeaker) {
-            await this.tryRouteToEarpiece(audio);
-          }
+          await this.tryRouteOutput(audio, !loudspeaker);
           this.activeAudio = audio;
           this.activeObjectUrl = result.url;
 
@@ -348,14 +436,20 @@ class SpeechService {
 
           onStart?.();
           await audio.play();
-          return { supported: true, hasNativeVoice: true, usedNeuralOrpheus: true, voiceName: 'Orpheus Female (Tara)' };
+          const prettyName = groqMatch.voiceName.charAt(0).toUpperCase() + groqMatch.voiceName.slice(1);
+          return {
+            supported: true,
+            hasNativeVoice: true,
+            usedNeuralOrpheus: true,
+            voiceName: `Groq AI Female (${prettyName})`,
+          };
         } catch {
           URL.revokeObjectURL(result.url);
         }
       }
     }
 
-    return this.speakTextInternal({
+    const fallbackRes = await this.speakTextInternal({
       text,
       englishFallbackText,
       language,
@@ -365,6 +459,10 @@ class SpeechService {
       onStart,
       onEnd,
     });
+    return {
+      ...fallbackRes,
+      groqTermsUrl,
+    };
   }
 
   private async speakTextInternal(params: {
@@ -423,6 +521,7 @@ class SpeechService {
       if (ended) return;
       ended = true;
       this.clearKeepAlive();
+      this.releaseCommunicationStream();
       if (this.activeUtterance === utterance) {
         this.activeUtterance = null;
       }

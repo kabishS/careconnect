@@ -4,6 +4,7 @@ const GROQ_TTS_URL = 'https://api.groq.com/openai/v1/audio/speech';
 const GROQ_CHAT_MODEL = 'openai/gpt-oss-20b';
 const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
 const GROQ_TTS_MODEL = 'canopylabs/orpheus-v1-english';
+const ALLOWED_ORPHEUS_FEMALE_VOICES = new Set(['autumn', 'diana', 'hannah']);
 
 const LANGUAGE_INSTRUCTIONS = {
   en: {
@@ -215,7 +216,10 @@ export function createGroqMiddleware(getApiKey) {
       if (urlPath === '/api/ai/tts' && req.method === 'POST') {
         const raw = await readBodyBuffer(req);
         const body = JSON.parse(raw.toString('utf8') || '{}');
-        const { text = '', voice = 'tara' } = body;
+        const { text = '', voice = 'hannah' } = body;
+        const selectedVoice = ALLOWED_ORPHEUS_FEMALE_VOICES.has(String(voice).toLowerCase())
+          ? String(voice).toLowerCase()
+          : 'hannah';
 
         if (!String(text).trim()) {
           return sendJson(res, 400, { error: 'Text is required for TTS.' });
@@ -230,13 +234,20 @@ export function createGroqMiddleware(getApiKey) {
           body: JSON.stringify({
             model: GROQ_TTS_MODEL,
             input: cleanSpokenText(text),
-            voice,
+            voice: selectedVoice,
             response_format: 'wav',
           }),
         });
 
         if (!ttsRes.ok) {
           const errText = await ttsRes.text();
+          if (errText.includes('model_terms_required')) {
+            return sendJson(res, 400, {
+              error: errText,
+              code: 'model_terms_required',
+              termsUrl: 'https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english',
+            });
+          }
           return sendJson(res, ttsRes.status, { error: errText });
         }
 

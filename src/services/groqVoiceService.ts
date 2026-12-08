@@ -83,16 +83,26 @@ export async function transcribeAudioWithGroq(audioBlob: Blob): Promise<string> 
 
 export async function fetchHumanTtsAudioUrl(
   text: string,
-): Promise<{ url: string | null; unavailable?: boolean }> {
+  voice = 'hannah',
+): Promise<{ url: string | null; unavailable?: boolean; termsUrl?: string }> {
   if (!text.trim()) return { url: null };
   try {
     const res = await fetch('/api/ai/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: 'tara' }),
+      body: JSON.stringify({ text, voice }),
     });
     if (!res.ok) {
-      return { url: null, unavailable: res.status === 400 || res.status === 404 };
+      let termsUrl: string | undefined;
+      try {
+        const errData = (await res.json()) as { code?: string; termsUrl?: string };
+        if (errData?.code === 'model_terms_required') {
+          termsUrl = errData.termsUrl;
+        }
+      } catch {
+        // Ignore non-JSON error
+      }
+      return { url: null, unavailable: res.status === 400 || res.status === 404, termsUrl };
     }
     const blob = await res.blob();
     if (blob.size === 0) return { url: null };

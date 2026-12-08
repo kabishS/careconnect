@@ -118,8 +118,18 @@ function computeLocalClock(utcNow, timezoneOffsetMinutes) {
 
 function isDueAtClock(rem, clock) {
   if (!rem || rem.status !== 'upcoming') return false;
-  if (rem.time !== clock.hhmm) return false;
-  if (rem.lastTriggeredKey === clock.triggerKey) return false;
+  const scheduledKey = `${clock.todayStr} ${rem.time}`;
+  if (rem.lastTriggeredKey === scheduledKey || rem.lastTriggeredKey === clock.triggerKey) {
+    return false;
+  }
+
+  const [ch, cm] = clock.hhmm.split(':').map(Number);
+  const [rh, rm] = String(rem.time || '').split(':').map(Number);
+  if (Number.isNaN(rh) || Number.isNaN(rm)) return false;
+  const nowMinutes = ch * 60 + cm;
+  const remMinutes = rh * 60 + rm;
+  const diff = nowMinutes - remMinutes;
+  if (diff < 0 || diff > 2) return false;
 
   const repeat = rem.repeat || 'once';
   if (repeat === 'once') return rem.date === clock.todayStr;
@@ -559,13 +569,14 @@ export function startReminderPushScheduler(getConfig) {
         const clock = computeLocalClock(now, tzOffset);
         if (!isDueAtClock(rem, clock)) continue;
 
-        // Mark triggered immediately to prevent duplicate push in the same minute
-        rem.lastTriggeredKey = clock.triggerKey;
+        // Mark triggered immediately to prevent duplicate push in the same scheduled minute
+        const scheduledKey = `${clock.todayStr} ${rem.time}`;
+        rem.lastTriggeredKey = scheduledKey;
         upsertLocalReminder(rem);
         if (sb) {
           await sb
             .from('reminders')
-            .update({ last_triggered_key: clock.triggerKey })
+            .update({ last_triggered_key: scheduledKey })
             .eq('id', rem.id)
             .catch(() => {});
         }
@@ -578,6 +589,10 @@ export function startReminderPushScheduler(getConfig) {
       running = false;
     }
   };
+
+  setTimeout(() => {
+    void tick();
+  }, 2000);
 
   globalThis.__careconnectPushScheduler = setInterval(() => {
     void tick();
