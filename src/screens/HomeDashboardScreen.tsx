@@ -12,6 +12,7 @@ import {
   getNextUpcomingReminder,
   parseCallReportSummary,
 } from '../utils/formatters';
+import { isWebPushSupported } from '../services/pushClient';
 
 export const HomeDashboardScreen: React.FC = () => {
   const {
@@ -33,10 +34,14 @@ export const HomeDashboardScreen: React.FC = () => {
     clearIncomingScheduleNotice,
     latestCallReport,
     clearLatestCallReport,
+    pushReady,
+    enableLockscreenNotifications,
   } = useCareConnect();
 
   const firstName = user.name.split(/\s+/)[0] || 'Caregiver';
   const [selectedReport, setSelectedReport] = useState<CallLogEntry | null>(null);
+  const [pushDismissed, setPushDismissed] = useState(false);
+  const [pushBannerError, setPushBannerError] = useState<string | null>(null);
   const nextReminder = getNextUpcomingReminder(reminders);
   const nextMember = familyMembers.find((m) => m.id === nextReminder?.memberId);
   const isNextForMe = nextReminder ? isIncomingReminderForMe(nextReminder) : false;
@@ -94,6 +99,54 @@ export const HomeDashboardScreen: React.FC = () => {
                   close
                 </span>
               </button>
+            </div>
+          )}
+
+          {/* Lockscreen / Closed-App Push Setup Prompt */}
+          {!pushReady && !pushDismissed && isWebPushSupported() && (
+            <div
+              role="region"
+              aria-label="Enable Lockscreen Call Alerts"
+              className="rounded-lg bg-light-secondary-container border border-light-primary/30 text-light-on-secondary-container p-gutter-md flex items-center justify-between gap-gutter-sm shadow-sm"
+            >
+              <div className="flex items-start gap-gutter-sm min-w-0">
+                <span
+                  className="material-symbols-outlined text-light-primary text-[22px] mt-0.5 shrink-0"
+                  aria-hidden="true"
+                >
+                  notifications_active
+                </span>
+                <div className="min-w-0">
+                  <p className="font-title text-title-md">Ring When Phone Is Locked</p>
+                  <p className="font-body text-body-md text-light-on-secondary-container/85">
+                    {pushBannerError ||
+                      'Allow PWA notifications so CareConnect can alert you when your screen is off.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void enableLockscreenNotifications().then((res) => {
+                      if (!res.ok) setPushBannerError(res.error || 'Could not enable alerts.');
+                    });
+                  }}
+                  className="min-h-10 px-gutter-sm rounded-DEFAULT bg-light-primary text-light-on-primary font-label text-label-sm"
+                >
+                  Enable
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPushDismissed(true)}
+                  aria-label="Dismiss lockscreen notification prompt"
+                  className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-on-secondary-container/10"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    close
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 

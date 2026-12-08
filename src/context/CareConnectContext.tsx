@@ -14,6 +14,13 @@ import { DEFAULT_SETTINGS } from '../data/categories';
 import { formatCallDuration, formatTime12h, isReminderDueNow } from '../utils/formatters';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
+import {
+  enableLockscreenPush,
+  fetchPushReminderById,
+  syncExistingPushSubscription,
+  syncRemindersToPushServer,
+  triggerRemoteCallPush,
+} from '../services/pushClient';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import {
   deleteReminderRow,
@@ -137,6 +144,8 @@ interface CareConnectContextValue {
   clearIncomingScheduleNotice: () => void;
   latestCallReport: CallLogEntry | null;
   clearLatestCallReport: () => void;
+  pushReady: boolean;
+  enableLockscreenNotifications: () => Promise<{ ok: boolean; error?: string; deviceCount?: number }>;
   refreshWorkspace: () => Promise<void>;
 }
 
@@ -170,8 +179,29 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [callFeedbackNotice, setCallFeedbackNotice] = useState<string | null>(null);
   const [incomingScheduleNotice, setIncomingScheduleNotice] = useState<string | null>(null);
   const [latestCallReport, setLatestCallReport] = useState<CallLogEntry | null>(null);
+  const [pushReady, setPushReady] = useState<boolean>(false);
 
   const liveChannelRef = useRef<RealtimeChannel | null>(null);
+  const pendingIncomingRef = useRef<{ reminderId: string; autoAccept: boolean } | null>(null);
+
+  if (typeof window !== 'undefined' && !pendingIncomingRef.current) {
+    const p = new URLSearchParams(window.location.search);
+    const incId = p.get('incoming');
+    if (incId) {
+      pendingIncomingRef.current = {
+        reminderId: incId,
+        autoAccept: p.get('autoAccept') === '1',
+      };
+      p.delete('incoming');
+      p.delete('autoAccept');
+      const nextQs = p.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}`,
+      );
+    }
+  }
 
   const persistSession = useCallback((nextUser: UserProfile | null) => {
     try {
@@ -197,12 +227,30 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       speechService.setPreferredVoice(ws.settings.preferredVoice);
       setCallLogs(ws.callLogs);
       setRegisteredPhones(ws.registeredPhones);
+      void syncRemindersToPushServer(ws.reminders);
+      void syncExistingPushSubscription({
+        id: userId,
+        phone: userPhone,
+        name: '',
+        role: 'caregiver',
+        avatarUrl: '',
+        onboarded: true,
+      }).then((ok) => setPushReady(ok));
     } catch (err) {
       setDbError(err instanceof Error ? err.message : 'Failed to load data from Supabase.');
     } finally {
       setDbLoading(false);
     }
   }, []);
+
+  const enableLockscreenNotifications = useCallback(async () => {
+    const res = await enableLockscreenPush(user);
+    if (res.ok) {
+      setPushReady(true);
+      void syncRemindersToPushServer(reminders);
+    }
+    return res;
+  }, [reminders, user]);
 
   const refreshWorkspace = useCallback(async () => {
     if (!user.id || !user.phone) return;
@@ -517,6 +565,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const exists = prev.some((r) => r.id === enriched.id);
         return exists ? prev.map((r) => (r.id === enriched.id ? enriched : r)) : [enriched, ...prev];
       });
+      void syncRemindersToPushServer([enriched]);
       if (liveChannelRef.current && !phonesMatch(enriched.memberPhone, user.phone)) {
         void liveChannelRef.current.send({
           type: 'broadcast',
@@ -595,11 +644,14 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
         });
       }
 
+      const pushRes = await triggerRemoteCallPush(reminder.memberPhone, payloadReminder);
       const registered = isPhoneRegistered(reminder.memberPhone);
       setCallFeedbackNotice(
-        registered
-          ? `Ringing ${reminder.memberName} (${reminder.memberPhone}) on their CareConnect screen...`
-          : `Sent live call signal to ${reminder.memberName} (${reminder.memberPhone}). Make sure they are signed in with that exact phone number.`,
+        pushRes.sent > 0
+          ? `Ringing ${reminder.memberName} (${reminder.memberPhone}) — lockscreen & live alert sent.`
+          : registered
+            ? `Ringing ${reminder.memberName} (${reminder.memberPhone}) on their open CareConnect screen...`
+            : `Sent live call signal to ${reminder.memberName} (${reminder.memberPhone}). Ask them to allow notifications on their phone for lockscreen alerts.`,
       );
     },
     [isPhoneRegistered, triggerIncomingCall, user.avatarUrl, user.name, user.phone],
@@ -789,6 +841,52 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return () => window.clearTimeout(timeout);
   }, [activeCallReminder, recordOutcomeAndReport, returnScreen, screen]);
 
+  const openPushReminder = useCallback(
+    async (reminderId: string, autoAccept: boolean) => {
+      let target = reminders.find((r) => r.id === reminderId) || null;
+      if (!target) {
+        target = await fetchPushReminderById(reminderId);
+      }
+      if (!target) return;
+      if (autoAccept) {
+        setActiveCallReminder(target);
+        setActiveCallLanguage(target.language);
+        ringtoneService.stop();
+        ringtoneService.playConnectedChime();
+        speechService.unlock();
+        setScreen('active-call');
+      } else {
+        triggerIncomingCall(target);
+      }
+    },
+    [reminders, triggerIncomingCall],
+  );
+
+  // Open pending call when launched from lockscreen notification (?incoming=...)
+  useEffect(() => {
+    const pending = pendingIncomingRef.current;
+    if (!pending || !user.id) return;
+    pendingIncomingRef.current = null;
+    void openPushReminder(pending.reminderId, pending.autoAccept);
+  }, [openPushReminder, reminders.length, user.id]);
+
+  // Handle Service Worker notification click while app was backgrounded
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as {
+        type?: string;
+        reminderId?: string;
+        autoAccept?: boolean;
+      };
+      if (data?.type === 'CARECONNECT_INCOMING_CALL' && data.reminderId) {
+        void openPushReminder(data.reminderId, Boolean(data.autoAccept));
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, [openPushReminder]);
+
   const clearMissedCallNotice = useCallback(() => setMissedCallNotice(null), []);
   const clearCallFeedbackNotice = useCallback(() => setCallFeedbackNotice(null), []);
   const clearIncomingScheduleNotice = useCallback(() => setIncomingScheduleNotice(null), []);
@@ -842,6 +940,8 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
         clearIncomingScheduleNotice,
         latestCallReport,
         clearLatestCallReport,
+        pushReady,
+        enableLockscreenNotifications,
         refreshWorkspace,
       }}
     >

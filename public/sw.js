@@ -1,4 +1,4 @@
-const CACHE_NAME = 'careconnect-pwa-v1';
+const CACHE_NAME = 'careconnect-pwa-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-maskable.svg'];
 
 self.addEventListener('install', (event) => {
@@ -26,6 +26,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/')) return;
 
   // Cache-first for Google Fonts & local static assets
   if (
@@ -66,17 +67,93 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: 'CareConnect Voice Reminder', messagePreview: event.data?.text() || '' };
+  }
+
+  const reminderId = String(data.reminderId || '');
+  const callerName = String(data.callerName || 'CareConnect');
+  const title = String(data.title || 'Voice Reminder');
+  const memberName = String(data.memberName || '');
+  const preview = String(data.messagePreview || 'Tap to answer your CareConnect voice call.');
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      const visibleClient = clients.find((c) => c.visibilityState === 'visible');
+      if (visibleClient && !data.forceNotification) {
+        visibleClient.postMessage({
+          type: 'CARECONNECT_INCOMING_CALL',
+          reminderId,
+          autoAccept: false,
+        });
+        return undefined;
+      }
+
+      const notifTitle = `Incoming Call from ${callerName}`;
+      const notifBody = memberName
+        ? `${memberName} • ${title}: "${preview}"`
+        : `${title}: "${preview}"`;
+
+      return self.registration.showNotification(notifTitle, {
+        body: notifBody,
+        icon: '/icons/icon.svg',
+        badge: '/icons/icon.svg',
+        tag: reminderId ? `careconnect-call-${reminderId}` : 'careconnect-call',
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [500, 250, 500, 250, 500],
+        data: {
+          reminderId,
+        },
+        actions: [
+          { action: 'answer', title: 'Answer Call' },
+          { action: 'decline', title: 'Decline' },
+        ],
+      });
+    }),
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
+  const notification = event.notification;
+  const reminderId = String(notification?.data?.reminderId || '');
+  const action = event.action || '';
+  notification.close();
+
+  if (action === 'decline' && reminderId) {
+    event.waitUntil(
+      fetch('/api/push/decline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reminderId }),
+      }).catch(() => undefined),
+    );
+    return;
+  }
+
+  const autoAccept = action === 'answer';
+  const targetUrl = reminderId
+    ? `/?incoming=${encodeURIComponent(reminderId)}${autoAccept ? '&autoAccept=1' : ''}`
+    : '/';
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if ('focus' in client) {
+          client.postMessage({
+            type: 'CARECONNECT_INCOMING_CALL',
+            reminderId,
+            autoAccept,
+          });
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
+        return self.clients.openWindow(targetUrl);
       }
       return undefined;
     }),

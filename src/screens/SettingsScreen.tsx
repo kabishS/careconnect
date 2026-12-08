@@ -7,6 +7,11 @@ import { useCareConnect } from '../context/CareConnectContext';
 import { CATEGORY_META, RINGTONE_OPTIONS } from '../data/categories';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
+import {
+  isIosBrowserWithoutPwaInstall,
+  isWebPushSupported,
+  triggerRemoteCallPush,
+} from '../services/pushClient';
 import { RingtoneId } from '../types';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -15,10 +20,20 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export const SettingsScreen: React.FC = () => {
-  const { user, settings, updateSettings, navigate, logout } = useCareConnect();
+  const {
+    user,
+    reminders,
+    settings,
+    updateSettings,
+    navigate,
+    logout,
+    pushReady,
+    enableLockscreenNotifications,
+  } = useCareConnect();
   const [notifPermission, setNotifPermission] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
+  const [pushStatusText, setPushStatusText] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
   const [previewingRingtone, setPreviewingRingtone] = useState<RingtoneId | null>(null);
@@ -51,13 +66,42 @@ export const SettingsScreen: React.FC = () => {
   }, []);
 
   const handleRequestNotifications = async () => {
-    if (typeof Notification === 'undefined') return;
-    try {
-      const res = await Notification.requestPermission();
-      setNotifPermission(res);
-    } catch {
-      // Ignore
+    setPushStatusText('Activating lockscreen push alerts...');
+    const res = await enableLockscreenNotifications();
+    if (typeof Notification !== 'undefined') {
+      setNotifPermission(Notification.permission);
     }
+    if (res.ok) {
+      setPushStatusText('Lockscreen & background call alerts active on this device.');
+    } else {
+      setPushStatusText(res.error || 'Could not enable push alerts.');
+    }
+  };
+
+  const handleTestLockscreenPush = async () => {
+    if (!user.phone) return;
+    setPushStatusText('Sending test lockscreen notification...');
+    const sample = reminders[0] || {
+      id: 'test-lockscreen-call',
+      memberName: user.name || 'Friend',
+      memberPhone: user.phone,
+      callerName: user.name || 'CareConnect',
+      title: 'Test Lockscreen Reminder',
+      messageEn: 'Tap Answer Call to test your CareConnect voice call.',
+      messageTa: 'Tap Answer Call to test your CareConnect voice call.',
+      category: 'medicine' as const,
+      date: '2026-12-08',
+      time: '12:00',
+      repeat: 'once' as const,
+      language: settings.defaultLanguage,
+      status: 'upcoming' as const,
+    };
+    const res = await triggerRemoteCallPush(user.phone, sample, true);
+    setPushStatusText(
+      res.sent > 0
+        ? 'Test notification sent! Lock your screen or check your notification tray.'
+        : 'Enable lockscreen alerts above first, then test again.',
+    );
   };
 
   const handleInstallPwa = async () => {
@@ -220,24 +264,42 @@ export const SettingsScreen: React.FC = () => {
                 />
               </label>
 
-              {notifPermission !== 'unsupported' && (
-                <div className="p-gutter-md flex items-center justify-between gap-gutter-md">
-                  <div className="flex flex-col gap-gutter-xs">
-                    <span className="font-title text-title-md text-light-on-surface">
-                      Browser Notifications
-                    </span>
-                    <span className="font-body text-body-md text-light-on-surface-variant capitalize">
-                      Status: {notifPermission}
-                    </span>
+              {(notifPermission !== 'unsupported' || isIosBrowserWithoutPwaInstall()) && (
+                <div className="p-gutter-md flex flex-col gap-gutter-sm">
+                  <div className="flex items-center justify-between gap-gutter-md">
+                    <div className="flex flex-col gap-gutter-xs">
+                      <span className="font-title text-title-md text-light-on-surface">
+                        Lockscreen &amp; Background Alerts (PWA)
+                      </span>
+                      <span className="font-body text-body-md text-light-on-surface-variant">
+                        {pushReady
+                          ? 'Active — rings when screen is locked or app is closed'
+                          : isIosBrowserWithoutPwaInstall()
+                            ? 'iPhone: Add to Home Screen first to enable lockscreen alerts'
+                            : `Permission: ${notifPermission}`}
+                      </span>
+                    </div>
+                    {isWebPushSupported() && !pushReady && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestNotifications()}
+                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm shrink-0"
+                      >
+                        Enable
+                      </button>
+                    )}
+                    {pushReady && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTestLockscreenPush()}
+                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm shrink-0"
+                      >
+                        Test Alert
+                      </button>
+                    )}
                   </div>
-                  {notifPermission !== 'granted' && (
-                    <button
-                      type="button"
-                      onClick={handleRequestNotifications}
-                      className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm"
-                    >
-                      Allow
-                    </button>
+                  {pushStatusText && (
+                    <p className="font-body text-label-sm text-light-primary">{pushStatusText}</p>
                   )}
                 </div>
               )}

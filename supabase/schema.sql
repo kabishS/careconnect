@@ -82,6 +82,21 @@ create table if not exists public.call_logs (
 
 create index if not exists idx_call_logs_user_id on public.call_logs(user_id);
 
+-- 6. PWA Web Push Subscriptions (for lockscreen / background call alerts)
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.cc_users(id) on delete cascade,
+  phone text not null,
+  endpoint text unique not null,
+  p256dh text not null,
+  auth text not null,
+  timezone_offset_minutes integer not null default -330,
+  user_agent text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_push_subscriptions_phone on public.push_subscriptions(phone);
+
 -- Grant table privileges to anon and authenticated roles
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on table public.cc_users to anon, authenticated;
@@ -89,6 +104,7 @@ grant select, insert, update, delete on table public.family_members to anon, aut
 grant select, insert, update, delete on table public.reminders to anon, authenticated;
 grant select, insert, update, delete on table public.user_settings to anon, authenticated;
 grant select, insert, update, delete on table public.call_logs to anon, authenticated;
+grant select, insert, update, delete on table public.push_subscriptions to anon, authenticated;
 
 -- Enable Row Level Security
 alter table public.cc_users enable row level security;
@@ -96,6 +112,7 @@ alter table public.family_members enable row level security;
 alter table public.reminders enable row level security;
 alter table public.user_settings enable row level security;
 alter table public.call_logs enable row level security;
+alter table public.push_subscriptions enable row level security;
 
 -- Development / Direct-Client Policies (allows the CareConnect PWA anon client to read/write)
 -- For production multi-tenant hardening, replace these with Supabase Auth (auth.uid() = user_id) policies.
@@ -130,6 +147,13 @@ create policy "Allow anon access to user_settings"
 drop policy if exists "Allow anon access to call_logs" on public.call_logs;
 create policy "Allow anon access to call_logs"
   on public.call_logs for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Allow anon access to push_subscriptions" on public.push_subscriptions;
+create policy "Allow anon access to push_subscriptions"
+  on public.push_subscriptions for all
   to anon, authenticated
   using (true)
   with check (true);
