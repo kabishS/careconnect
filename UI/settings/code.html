@@ -1,0 +1,300 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Settings — CareConnect</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'call-accept': '#16A34A',
+        'on-call-accept': '#272727',
+        'call-decline': '#DC2626',
+        'on-call-decline': '#FFFFFF',
+        'light-primary': '#004DB0',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1A65D8',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#4A5E8A',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#D9E2FF',
+        'light-on-secondary-container': '#1A2F59',
+        'light-tertiary': '#8D3800',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFDBCC',
+        'light-on-tertiary-container': '#561F00',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8FF',
+        'light-on-background': '#191B22',
+        'light-surface': '#FAF8FF',
+        'light-surface-dim': '#D8D9E3',
+        'light-surface-bright': '#FAF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F2F3FD',
+        'light-surface-container': '#ECEDF7',
+        'light-surface-container-high': '#E7E7F2',
+        'light-surface-container-highest': '#E1E2EC',
+        'light-on-surface': '#191B22',
+        'light-surface-variant': '#DEE2F2',
+        'light-on-surface-variant': '#424753',
+        'light-outline': '#727785',
+        'light-outline-variant': '#C2C6D6',
+        'light-inverse-surface': '#2E3038',
+        'light-inverse-on-surface': '#EFF0FA',
+        'light-inverse-primary': '#AFC6FF',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#AFC6FF',
+        'dark-on-primary': '#002D6D',
+        'dark-primary-container': '#1A65D8',
+        'dark-on-primary-container': '#E6EBFF',
+        'dark-secondary': '#B2C6F9',
+        'dark-on-secondary': '#1A2F59',
+        'dark-secondary-container': '#324671',
+        'dark-on-secondary-container': '#D9E2FF',
+        'dark-tertiary': '#FFB694',
+        'dark-on-tertiary': '#561F00',
+        'dark-tertiary-container': '#B44900',
+        'dark-on-tertiary-container': '#FFE7DD',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131A',
+        'dark-on-background': '#E1E2EC',
+        'dark-surface': '#11131A',
+        'dark-surface-dim': '#11131A',
+        'dark-surface-bright': '#373941',
+        'dark-surface-container-lowest': '#0B0E15',
+        'dark-surface-container-low': '#191B22',
+        'dark-surface-container': '#1D1F27',
+        'dark-surface-container-high': '#272A31',
+        'dark-surface-container-highest': '#32353C',
+        'dark-on-surface': '#E1E2EC',
+        'dark-surface-variant': '#424753',
+        'dark-on-surface-variant': '#C2C6D6',
+        'dark-outline': '#8C909F',
+        'dark-outline-variant': '#424753',
+        'dark-inverse-surface': '#E1E2EC',
+        'dark-inverse-on-surface': '#2E3038',
+        'dark-inverse-primary': '#0059C8',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '28px',
+        'page-margin': '20px',
+      },
+      fontFamily: {
+        'display': ['"Wix Madefor Display"', 'sans-serif'],
+        'headline': ['"Wix Madefor Display"', 'sans-serif'],
+        'title': ['"Lato"', 'sans-serif'],
+        'body': ['"Lato"', 'sans-serif'],
+        'label': ['"Lato"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['34px', { lineHeight: '42px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['26px', { lineHeight: '32px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['17px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.15px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '700' }],
+        'mono-lg': ['22px', { lineHeight: '28px', letterSpacing: '1px', fontWeight: '600' }],
+        'mono-md': ['15px', { lineHeight: '20px', letterSpacing: '0.25px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'voice-pulse': '1400ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'voice-pulse': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'voice-pulse': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700&amp;family=Lato:wght@400;700;900&amp;family=Spline+Sans+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto flex flex-col pb-24" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="px-page-margin pt-gutter-lg pb-gutter-md">
+      <h1 class="font-headline text-headline-lg-mobile text-light-on-surface" data-design-text-token="headline-lg-mobile">Settings</h1>
+    </header>
+
+    <main class="px-page-margin flex flex-col gap-gutter-lg">
+
+      <!-- Profile Management Block -->
+      <section aria-label="Profile Management">
+        <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCr_tEevRAadMnkPH-OmRq9MwKexn_-fYwthIBD_F6WJW6jPF2rVktpB8diOvc_5UyswRo0qcow4mjTRGU80GZL4EFSOqkVZ5TfWIkACEmVzYVCnk3cz96iGXR4iTIWY79CSvNp0FgXiIwOXcbvG-MfU71RcLtX5Ak8M3mBe_lP3MveqdJ_EIbcgPBHM8cXfyC0flway8u56cloI_D_4Nl84KcY4Yxad0Yj1Nc3bUewEGp80R17" alt="Priya Nair" class="w-16 h-16 rounded-full object-cover shrink-0">
+            <div class="flex flex-col gap-gutter-xs min-w-0">
+              <h2 class="font-title text-title-lg text-light-on-surface truncate" data-design-text-token="title-lg">Priya Nair</h2>
+              <p class="font-mono text-mono-md text-light-on-surface-variant tabular-nums" data-design-text-token="mono-md">+91 98401 23456</p>
+              <span class="font-label text-label-sm text-light-primary" data-design-text-token="label-sm">Primary Caregiver</span>
+            </div>
+          </div>
+          <a href="../login-registration/LoginRegistration.html" class="min-h-[44px] px-gutter-sm rounded-DEFAULT bg-light-surface-container-low text-light-primary font-label text-label-md flex items-center justify-center shrink-0 hover:bg-light-secondary-container">
+            <span data-design-text-token="label-md">Edit</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- Language Preferences -->
+      <section aria-label="Language Preferences" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-headline-sm text-light-on-surface" data-design-text-token="headline-sm">Language Preferences</h2>
+        <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-light-primary text-[22px]" aria-hidden="true">translate</span>
+              <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Default Voice Language</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <button type="button" onclick="selectPrefLang(this)" class="pref-lang min-h-12 rounded-md bg-light-primary text-light-on-primary font-label text-label-md">
+              <span data-design-text-token="label-md">English</span>
+            </button>
+            <button type="button" onclick="selectPrefLang(this)" class="pref-lang min-h-12 rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-label text-label-md">
+              <span data-design-text-token="label-md">Tamil (தமிழ்)</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Notification Permissions -->
+      <section aria-label="Notification Permissions" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-headline-sm text-light-on-surface" data-design-text-token="headline-sm">Notification Permissions</h2>
+        <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm divide-y divide-light-outline-variant/40">
+          <label class="p-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Full-Screen Call Alerts</span>
+              <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Show WhatsApp-style incoming call screen</span>
+            </div>
+            <input type="checkbox" checked class="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary">
+          </label>
+
+          <label class="p-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Missed Reminder Alerts</span>
+              <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Notify caregiver if a call goes unanswered</span>
+            </div>
+            <input type="checkbox" checked class="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary">
+          </label>
+        </div>
+      </section>
+
+      <!-- Voice Settings -->
+      <section aria-label="Voice Settings" class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-headline-sm text-light-on-surface" data-design-text-token="headline-sm">Voice Settings</h2>
+        <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-md">
+          <label class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-light-on-surface" data-design-text-token="label-md">Speaking Speed (Elderly Friendly)</span>
+            <select class="w-full min-h-12 px-gutter-md rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-body text-body-lg">
+              <option value="calm" selected>Calm &amp; Clear (0.85x)</option>
+              <option value="normal">Normal (1.0x)</option>
+            </select>
+          </label>
+
+          <label class="flex items-center justify-between gap-gutter-md cursor-pointer">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-light-on-surface" data-design-text-token="title-md">Auto-Enable Speakerphone</span>
+              <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Helpful for elderly family members</span>
+            </div>
+            <input type="checkbox" checked class="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary">
+          </label>
+        </div>
+      </section>
+
+      <!-- Logout Isolated at Bottom -->
+      <section class="pt-gutter-xs">
+        <a href="../login-registration/LoginRegistration.html" data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" class="w-full min-h-14 rounded-md bg-light-error text-light-on-error shadow-sm font-label text-label-lg flex items-center justify-center gap-gutter-sm hover:opacity-90">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">logout</span>
+          <span data-design-text-token="label-lg">Log Out</span>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Shared Bottom Navigation Bar -->
+    <nav aria-label="Main Navigation" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] bg-light-surface-container-lowest border-t border-light-outline-variant/70 px-gutter-sm py-gutter-xs z-20">
+      <div class="grid grid-cols-4 gap-gutter-xs">
+        <a href="../home-dashboard/HomeDashboard.html" class="min-h-[52px] flex flex-col items-center justify-center gap-gutter-xs rounded-DEFAULT text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">home</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">Home</span>
+        </a>
+        <a href="../reminders-dashboard/RemindersDashboard.html" class="min-h-[52px] flex flex-col items-center justify-center gap-gutter-xs rounded-DEFAULT text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">notifications_active</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">Reminders</span>
+        </a>
+        <a href="../family-members/FamilyMembers.html" class="min-h-[52px] flex flex-col items-center justify-center gap-gutter-xs rounded-DEFAULT text-light-on-surface-variant hover:text-light-primary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">group</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">Family</span>
+        </a>
+        <a href="../settings/Settings.html" aria-current="page" class="min-h-[52px] flex flex-col items-center justify-center gap-gutter-xs rounded-DEFAULT text-light-primary">
+          <span class="material-symbols-outlined text-[24px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">settings</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">Settings</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    function selectPrefLang(btn) {
+      document.querySelectorAll('.pref-lang').forEach(b => {
+        b.className = 'pref-lang min-h-[46px] rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-label text-label-md';
+      });
+      btn.className = 'pref-lang min-h-[46px] rounded-md bg-light-primary text-light-on-primary font-label text-label-md';
+    }
+  </script>
+
+
+</body></html>

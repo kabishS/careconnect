@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Lato', sans-serif;
+    background-color: #faf8ff;
+    color: #191b22;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+@keyframes gentle-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.25;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.1;
+  }
+}
+
+.animate-gentle-pulse {
+  animation: gentle-pulse 3s ease-in-out infinite;
+}
+
+@keyframes ring-halo {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+.animate-ring-halo {
+  animation: ring-halo 2s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+@keyframes ring-halo-delayed {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.35;
+  }
+  75% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+.animate-ring-halo-delayed {
+  animation: ring-halo-delayed 2s cubic-bezier(0.2, 0, 0, 1) 0.55s infinite;
+}
+
+@keyframes wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.wave-bar {
+  animation: wave-bar 1.1s ease-in-out infinite;
+  transform-origin: center;
+}
+.wave-bar-delay-1 {
+  animation-delay: 0.15s;
+}
+.wave-bar-delay-2 {
+  animation-delay: 0.3s;
+}
+.wave-bar-delay-3 {
+  animation-delay: 0.45s;
+}
+
+.wave-bar-idle {
+  transform: scaleY(0.35);
+  transition: transform 240ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-gentle-pulse,
+  .animate-ring-halo,
+  .animate-ring-halo-delayed,
+  .wave-bar {
+    animation: none;
+  }
+}

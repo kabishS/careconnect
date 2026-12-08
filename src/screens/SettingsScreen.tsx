@@ -1,0 +1,384 @@
+import React, { useEffect, useState } from 'react';
+import { Avatar } from '../components/Avatar';
+import { BottomNav } from '../components/BottomNav';
+import { LanguageSelector } from '../components/LanguageSelector';
+import { SupabaseConnectCard } from '../components/SupabaseConnectCard';
+import { useCareConnect } from '../context/CareConnectContext';
+import { CATEGORY_META, RINGTONE_OPTIONS } from '../data/categories';
+import { ringtoneService } from '../services/ringtoneService';
+import { speechService } from '../services/speechService';
+import { RingtoneId } from '../types';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export const SettingsScreen: React.FC = () => {
+  const { user, settings, updateSettings, navigate, logout } = useCareConnect();
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
+  );
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
+  const [previewingRingtone, setPreviewingRingtone] = useState<RingtoneId | null>(null);
+
+  useEffect(() => {
+    return () => {
+      ringtoneService.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleRequestNotifications = async () => {
+    if (typeof Notification === 'undefined') return;
+    try {
+      const res = await Notification.requestPermission();
+      setNotifPermission(res);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  const handlePreviewRingtone = (id: RingtoneId) => {
+    if (previewingRingtone === id) {
+      ringtoneService.stop();
+      setPreviewingRingtone(null);
+      return;
+    }
+    setPreviewingRingtone(id);
+    ringtoneService.preview(id, () => setPreviewingRingtone(null));
+  };
+
+  return (
+    <div className="min-h-screen bg-light-surface text-light-on-surface font-body">
+      <div className="min-h-screen w-full max-w-[390px] mx-auto flex flex-col pb-24">
+        {/* Header */}
+        <header className="px-page-margin pt-gutter-lg pb-gutter-md">
+          <h1 className="font-headline text-headline-lg-mobile text-light-on-surface">Settings</h1>
+        </header>
+
+        <main className="px-page-margin flex flex-col gap-gutter-lg">
+          {/* Profile Management Block */}
+          <section aria-label="Profile Management">
+            <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex items-center justify-between gap-gutter-md">
+              <div className="flex items-center gap-gutter-md min-w-0">
+                <Avatar
+                  src={user.avatarUrl}
+                  name={user.name || 'CareConnect'}
+                  className="w-16 h-16 rounded-full"
+                />
+                <div className="flex flex-col gap-gutter-xs min-w-0">
+                  <h2 className="font-title text-title-lg text-light-on-surface truncate">
+                    {user.name || 'Guest'}
+                  </h2>
+                  <p className="font-mono text-mono-md text-light-on-surface-variant tabular-nums">
+                    {user.phone || 'Not signed in'}
+                  </p>
+                  <span className="font-label text-label-sm text-light-primary capitalize">
+                    Primary {user.role}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('login')}
+                className="min-h-[44px] px-gutter-sm rounded-DEFAULT bg-light-surface-container-low text-light-primary font-label text-label-md flex items-center justify-center shrink-0 hover:bg-light-secondary-container"
+              >
+                Edit
+              </button>
+            </div>
+          </section>
+
+          {/* Supabase Connection Card */}
+          <section aria-label="Database Connection">
+            <SupabaseConnectCard compact />
+          </section>
+
+          {/* Install PWA Banner if available */}
+          {installPrompt && (
+            <section aria-label="Install App">
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="w-full min-h-14 rounded-lg bg-light-secondary-container text-light-on-secondary-container border border-light-primary/30 p-gutter-md flex items-center justify-between gap-gutter-md"
+              >
+                <div className="flex items-center gap-gutter-sm text-left">
+                  <span
+                    className="material-symbols-outlined text-light-primary text-[24px]"
+                    aria-hidden="true"
+                  >
+                    install_mobile
+                  </span>
+                  <div>
+                    <p className="font-title text-title-md">Install CareConnect App</p>
+                    <p className="font-body text-body-md text-light-on-secondary-container/80">
+                      Add to home screen for instant call alerts
+                    </p>
+                  </div>
+                </div>
+                <span className="font-label text-label-md text-light-primary">Install</span>
+              </button>
+            </section>
+          )}
+
+          {/* Language Preferences */}
+          <section aria-label="Language Preferences" className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-headline-sm text-light-on-surface">
+              Language Preferences
+            </h2>
+            <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-sm">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-gutter-sm">
+                  <span
+                    className="material-symbols-outlined text-light-primary text-[22px]"
+                    aria-hidden="true"
+                  >
+                    translate
+                  </span>
+                  <span className="font-title text-title-md text-light-on-surface">
+                    Default Voice Language
+                  </span>
+                </div>
+              </div>
+              <LanguageSelector
+                compact
+                value={settings.defaultLanguage}
+                onChange={(lang) => void updateSettings({ defaultLanguage: lang })}
+              />
+            </div>
+          </section>
+
+          {/* Notification Permissions */}
+          <section aria-label="Notification Permissions" className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-headline-sm text-light-on-surface">
+              Notification Permissions
+            </h2>
+            <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm divide-y divide-light-outline-variant/40">
+              <label className="p-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer">
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-title text-title-md text-light-on-surface">
+                    Full-Screen Call Alerts
+                  </span>
+                  <span className="font-body text-body-md text-light-on-surface-variant">
+                    Show WhatsApp-style incoming call screen
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.fullScreenCallAlerts}
+                  onChange={(e) =>
+                    void updateSettings({ fullScreenCallAlerts: e.target.checked })
+                  }
+                  className="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary"
+                />
+              </label>
+
+              <label className="p-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer">
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-title text-title-md text-light-on-surface">
+                    Missed Reminder Alerts
+                  </span>
+                  <span className="font-body text-body-md text-light-on-surface-variant">
+                    Notify caregiver if a call goes unanswered
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.missedReminderAlerts}
+                  onChange={(e) =>
+                    void updateSettings({ missedReminderAlerts: e.target.checked })
+                  }
+                  className="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary"
+                />
+              </label>
+
+              {notifPermission !== 'unsupported' && (
+                <div className="p-gutter-md flex items-center justify-between gap-gutter-md">
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-title text-title-md text-light-on-surface">
+                      Browser Notifications
+                    </span>
+                    <span className="font-body text-body-md text-light-on-surface-variant capitalize">
+                      Status: {notifPermission}
+                    </span>
+                  </div>
+                  {notifPermission !== 'granted' && (
+                    <button
+                      type="button"
+                      onClick={handleRequestNotifications}
+                      className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm"
+                    >
+                      Allow
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Voice Settings */}
+          <section aria-label="Voice Settings" className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-headline-sm text-light-on-surface">Voice Settings</h2>
+            <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-md">
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface">
+                  Speaking Speed (Elderly Friendly)
+                </span>
+                <select
+                  value={settings.speakingSpeed}
+                  onChange={(e) =>
+                    void updateSettings({ speakingSpeed: e.target.value as 'calm' | 'normal' })
+                  }
+                  className="w-full min-h-12 px-gutter-md rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-body text-body-lg focus:border-light-primary focus:outline-none"
+                >
+                  <option value="calm">Calm &amp; Clear (0.85x)</option>
+                  <option value="normal">Normal (1.0x)</option>
+                </select>
+              </label>
+
+              <label className="flex items-center justify-between gap-gutter-md cursor-pointer">
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-title text-title-md text-light-on-surface">
+                    Auto-Enable Speakerphone
+                  </span>
+                  <span className="font-body text-body-md text-light-on-surface-variant">
+                    Helpful for elderly family members
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoSpeakerphone}
+                  onChange={(e) => void updateSettings({ autoSpeakerphone: e.target.checked })}
+                  className="w-6 h-6 rounded-sm text-light-primary border-light-outline focus:ring-light-primary"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant/40">
+                <span className="font-body text-body-md text-light-on-surface-variant">
+                  {voiceTestStatus || 'Test voice clarity in selected language'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sampleLocalized = CATEGORY_META.medicine.buildMessageByLang(
+                      settings.defaultLanguage,
+                      user.name.split(/\s+/)[0] || 'Friend',
+                    );
+                    const res = speechService.speak({
+                      language: settings.defaultLanguage,
+                      speed: settings.speakingSpeed,
+                      textEn: 'Hello! CareConnect voice reminders are ready for your family.',
+                      textTa: sampleLocalized,
+                      onStart: () => setVoiceTestStatus('Playing voice sample...'),
+                      onEnd: () => setVoiceTestStatus(null),
+                    });
+                    if (!res.supported) {
+                      setVoiceTestStatus('Speech synthesis is not supported in this browser.');
+                    }
+                  }}
+                  className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm inline-flex items-center gap-1 shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    volume_up
+                  </span>
+                  <span>Test Voice</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Call Ringtone Selector */}
+          <section aria-label="Call Ringtone" className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-headline-sm text-light-on-surface">Call Ringtone</h2>
+            <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm divide-y divide-light-outline-variant/40">
+              {RINGTONE_OPTIONS.map((tone) => {
+                const selected = (settings.ringtone || 'marimba') === tone.id;
+                const playing = previewingRingtone === tone.id;
+                return (
+                  <div
+                    key={tone.id}
+                    className="p-gutter-md flex items-center justify-between gap-gutter-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void updateSettings({ ringtone: tone.id })}
+                      className="flex items-center gap-gutter-sm min-w-0 flex-1 text-left"
+                    >
+                      <span
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                          selected
+                            ? 'bg-light-primary text-light-on-primary'
+                            : 'bg-light-surface-container-low text-light-on-surface-variant'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                          {selected ? 'check' : tone.icon}
+                        </span>
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-title text-title-md text-light-on-surface truncate">
+                          {tone.label}
+                        </p>
+                        <p className="font-body text-body-md text-light-on-surface-variant truncate">
+                          {tone.description}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePreviewRingtone(tone.id)}
+                      aria-label={playing ? `Stop ${tone.label}` : `Preview ${tone.label}`}
+                      className={`min-h-10 px-gutter-sm rounded-DEFAULT font-label text-label-sm inline-flex items-center gap-1 shrink-0 ${
+                        playing
+                          ? 'bg-light-primary text-light-on-primary'
+                          : 'bg-light-surface-container-low text-light-primary hover:bg-light-secondary-container'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        {playing ? 'stop' : 'play_arrow'}
+                      </span>
+                      <span>{playing ? 'Stop' : 'Play'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Logout */}
+          <section className="pt-gutter-xs">
+            <button
+              type="button"
+              onClick={logout}
+              className="w-full min-h-14 rounded-md bg-light-error text-light-on-error shadow-sm font-label text-label-lg flex items-center justify-center gap-gutter-sm hover:opacity-90"
+            >
+              <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                logout
+              </span>
+              <span>Log Out</span>
+            </button>
+          </section>
+        </main>
+
+        <BottomNav current="settings" />
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,25 @@
+{
+  "name": "CareConnect — Family Care & Voice Reminders",
+  "short_name": "CareConnect",
+  "description": "Smart family care PWA for scheduling personalized Tamil and English voice call reminders for medicines, water intake, homework, and daily activities.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#004DB0",
+  "background_color": "#FAF8FF",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
