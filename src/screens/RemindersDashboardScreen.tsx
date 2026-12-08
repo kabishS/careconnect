@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { BottomNav } from '../components/BottomNav';
+import { CallReportModal } from '../components/CallReportModal';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META, getLanguageOption } from '../data/categories';
-import { ReminderStatus } from '../types';
-import { formatCallDuration, formatScheduleLabel, formatTime12h } from '../utils/formatters';
+import { getCategoryMeta, getLanguageOption } from '../data/categories';
+import { CallLogEntry, ReminderStatus } from '../types';
+import {
+  formatCallDuration,
+  formatScheduleLabel,
+  formatTime12h,
+  parseCallReportSummary,
+} from '../utils/formatters';
 
 type FilterTab = 'all' | 'upcoming' | 'completed' | 'missed' | 'reports';
 
@@ -12,6 +18,8 @@ export const RemindersDashboardScreen: React.FC = () => {
   const {
     reminders,
     callLogs,
+    remindersTab: filter,
+    setRemindersTab: setFilter,
     familyMembers,
     isIncomingReminderForMe,
     navigate,
@@ -25,7 +33,7 @@ export const RemindersDashboardScreen: React.FC = () => {
     clearIncomingScheduleNotice,
   } = useCareConnect();
 
-  const [filter, setFilter] = useState<FilterTab>('all');
+  const [selectedReport, setSelectedReport] = useState<CallLogEntry | null>(null);
 
   const filtered = reminders.filter((r) => {
     if (filter === 'all') return true;
@@ -205,11 +213,13 @@ export const RemindersDashboardScreen: React.FC = () => {
                 </div>
               ) : (
                 callLogs.map((log) => (
-                  <article
+                  <button
                     key={log.id}
-                    className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-xs"
+                    type="button"
+                    onClick={() => setSelectedReport(log)}
+                    className="w-full text-left rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-xs hover:border-light-primary/50 hover:shadow-md active:scale-[0.99] transition-transform"
                   >
-                    <div className="flex items-start justify-between gap-gutter-sm">
+                    <div className="flex items-start justify-between gap-gutter-sm w-full">
                       <div className="min-w-0">
                         <h2 className="font-title text-title-md text-light-on-surface truncate">
                           {log.memberName} • {log.title}
@@ -226,24 +236,26 @@ export const RemindersDashboardScreen: React.FC = () => {
                       <span
                         className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm shrink-0 ${
                           log.outcome === 'completed'
-                            ? 'bg-success-container text-on-success-container'
+                            ? log.confirmedDone
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-warning-container text-on-warning-container'
                             : 'bg-light-error-container text-light-on-error-container'
                         }`}
                       >
                         {log.outcome === 'completed'
                           ? log.confirmedDone
                             ? 'Confirmed ✓'
-                            : 'Completed'
+                            : 'Follow-up Needed'
                           : log.outcome === 'declined'
                             ? 'Declined'
                             : 'Missed'}
                       </span>
                     </div>
                     <p className="font-body text-body-md text-light-on-surface">
-                      {log.summary ||
+                      {parseCallReportSummary(log.summary).headline ||
                         `Call ${log.outcome} (${formatCallDuration(log.durationSeconds)})`}
                     </p>
-                  </article>
+                  </button>
                 ))
               )}
             </div>
@@ -267,7 +279,7 @@ export const RemindersDashboardScreen: React.FC = () => {
             ) : (
               filtered.map((rem) => {
                 const member = familyMembers.find((m) => m.id === rem.memberId);
-                const cat = CATEGORY_META[rem.category];
+                const cat = getCategoryMeta(rem.category);
                 const isPaused = rem.status === 'paused';
                 const isMissed = rem.status === 'missed';
                 const isForMe = isIncomingReminderForMe(rem);
@@ -396,6 +408,7 @@ export const RemindersDashboardScreen: React.FC = () => {
           )}
         </main>
 
+        <CallReportModal report={selectedReport} onClose={() => setSelectedReport(null)} />
         <BottomNav current="reminders" />
       </div>
     </div>

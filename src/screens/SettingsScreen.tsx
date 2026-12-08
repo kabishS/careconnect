@@ -22,10 +22,22 @@ export const SettingsScreen: React.FC = () => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
   const [previewingRingtone, setPreviewingRingtone] = useState<RingtoneId | null>(null);
+  const [femaleVoices, setFemaleVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    speechService.getFemaleVoices(),
+  );
 
   useEffect(() => {
+    const syncVoices = () => setFemaleVoices(speechService.getFemaleVoices());
+    syncVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
+    }
     return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
+      }
       ringtoneService.stop();
+      speechService.stop();
     };
   }, []);
 
@@ -238,6 +250,24 @@ export const SettingsScreen: React.FC = () => {
             <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-md">
               <label className="flex flex-col gap-gutter-xs">
                 <span className="font-label text-label-md text-light-on-surface">
+                  Voice Selection (Female Voice Only)
+                </span>
+                <select
+                  value={settings.preferredVoice || 'auto-female'}
+                  onChange={(e) => void updateSettings({ preferredVoice: e.target.value })}
+                  className="w-full min-h-12 px-gutter-md rounded-md bg-light-surface border border-light-outline-variant text-light-on-surface font-body text-body-md focus:border-light-primary focus:outline-none"
+                >
+                  <option value="auto-female">Auto Female Voice (Recommended)</option>
+                  {femaleVoices.map((v) => (
+                    <option key={v.name} value={v.name}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-light-on-surface">
                   Speaking Speed (Elderly Friendly)
                 </span>
                 <select
@@ -255,10 +285,10 @@ export const SettingsScreen: React.FC = () => {
               <label className="flex items-center justify-between gap-gutter-md cursor-pointer">
                 <div className="flex flex-col gap-gutter-xs">
                   <span className="font-title text-title-md text-light-on-surface">
-                    Auto-Enable Speakerphone
+                    Use Loudspeaker by Default
                   </span>
                   <span className="font-body text-body-md text-light-on-surface-variant">
-                    Helpful for elderly family members
+                    Off = Phone Earpiece mode (softer, private call audio)
                   </span>
                 </div>
                 <input
@@ -276,21 +306,26 @@ export const SettingsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const sampleLocalized = CATEGORY_META.medicine.buildMessageByLang(
-                      settings.defaultLanguage,
-                      user.name.split(/\s+/)[0] || 'Friend',
-                    );
-                    const res = speechService.speak({
-                      language: settings.defaultLanguage,
-                      speed: settings.speakingSpeed,
-                      textEn: 'Hello! CareConnect voice reminders are ready for your family.',
-                      textTa: sampleLocalized,
-                      onStart: () => setVoiceTestStatus('Playing voice sample...'),
-                      onEnd: () => setVoiceTestStatus(null),
-                    });
-                    if (!res.supported) {
-                      setVoiceTestStatus('Speech synthesis is not supported in this browser.');
-                    }
+                    void (async () => {
+                      const sampleLocalized = CATEGORY_META.medicine.buildMessageByLang(
+                        settings.defaultLanguage,
+                        user.name.split(/\s+/)[0] || 'Friend',
+                      );
+                      speechService.setPreferredVoice(settings.preferredVoice);
+                      const res = await speechService.speak({
+                        language: settings.defaultLanguage,
+                        speed: settings.speakingSpeed,
+                        textEn: 'Hello! CareConnect female voice reminder is ready for your family.',
+                        textTa: sampleLocalized,
+                        onStart: () => setVoiceTestStatus('Playing female voice sample...'),
+                        onEnd: () => setVoiceTestStatus(null),
+                      });
+                      if (!res.supported) {
+                        setVoiceTestStatus('Speech synthesis is not supported in this browser.');
+                      } else if (res.voiceName) {
+                        setVoiceTestStatus(`Speaking with: ${res.voiceName}`);
+                      }
+                    })();
                   }}
                   className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm inline-flex items-center gap-1 shrink-0"
                 >

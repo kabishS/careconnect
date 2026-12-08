@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META, getLanguageOption, LANGUAGE_OPTIONS } from '../data/categories';
+import { getCategoryMeta, getLanguageOption, LANGUAGE_OPTIONS } from '../data/categories';
 import {
-  generateCareAiReply,
+  generateHumanSpokenMessage,
   isGroqServerConfigured,
   transcribeAudioWithGroq,
   translateTextWithGroq,
@@ -35,6 +35,14 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+function isLikelyEcho(spoken: string, lastAiText: string): boolean {
+  const a = spoken.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const b = lastAiText.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  if (!a || !b) return false;
+  if (a.length >= 12 && b.includes(a)) return true;
+  return false;
+}
+
 export const ActiveVoiceReminderScreen: React.FC = () => {
   const {
     user,
@@ -47,16 +55,15 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   } = useCareConnect();
 
   const reminder = activeCallReminder || reminders[0];
-  const category = reminder ? CATEGORY_META[reminder.category] : CATEGORY_META.medicine;
   const callerName = reminder?.callerName || user.name || 'Caregiver';
   const callerAvatar = reminder?.callerAvatarUrl ?? user.avatarUrl;
 
-  const fallbackGreeting =
+  const fallbackMessage =
     activeCallLanguage === 'en'
       ? reminder?.messageEn || ''
       : activeCallLanguage === reminder?.language && reminder?.messageTa
         ? reminder.messageTa
-        : CATEGORY_META[reminder?.category || 'medicine'].buildMessageByLang(
+        : getCategoryMeta(reminder?.category || 'medicine').buildMessageByLang(
             activeCallLanguage,
             reminder?.memberName.split(' ')[0] || 'Loved One',
           );
@@ -64,29 +71,34 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [isThinking, setIsThinking] = useState(false);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [conversationResolved, setConversationResolved] = useState(false);
   const [handsFreeMic, setHandsFreeMic] = useState(true);
-  const [speakerOn, setSpeakerOn] = useState(settings.autoSpeakerphone);
-  const [nativeVoiceMissing, setNativeVoiceMissing] = useState(false);
-  const [confirmedDone, setConfirmedDone] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
-  const [textInput, setTextInput] = useState('');
+  const [loudspeaker, setLoudspeaker] = useState(settings.autoSpeakerphone);
+  const [micNote, setMicNote] = useState<string | null>(null);
 
-  const [currentAiText, setCurrentAiText] = useState(fallbackGreeting);
+  const [spokenMessage, setSpokenMessage] = useState(fallbackMessage);
   const [history, setHistory] = useState<VoiceTurn[]>([]);
+  const [confirmedDone, setConfirmedDone] = useState<boolean>(true);
+  const [needsFollowUp, setNeedsFollowUp] = useState<boolean>(false);
+  const [snoozeMinutes, setSnoozeMinutes] = useState<number | undefined>(undefined);
+  const [aiReportSummary, setAiReportSummary] = useState<string>('');
 
+  const mountedRef = useRef(true);
+  const openingTriggeredRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const mountedRef = useRef(true);
-  const historyRef = useRef<VoiceTurn[]>(history);
-  historyRef.current = history;
-  const speakerOnRef = useRef(speakerOn);
-  speakerOnRef.current = speakerOn;
+  const loudspeakerRef = useRef(loudspeaker);
+  loudspeakerRef.current = loudspeaker;
   const handsFreeRef = useRef(handsFreeMic);
   handsFreeRef.current = handsFreeMic;
+  const historyRef = useRef<VoiceTurn[]>(history);
+  historyRef.current = history;
   const activeLangRef = useRef(activeCallLanguage);
   activeLangRef.current = activeCallLanguage;
+  const lastAiTextRef = useRef(spokenMessage);
+  lastAiTextRef.current = spokenMessage;
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
@@ -107,9 +119,9 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     setIsListening(false);
   }, []);
 
-  const handleUserUtteranceRef = useRef<(spoken: string) => Promise<void>>(async () => {});
+  const handleVoiceInputRef = useRef<(spoken: string) => Promise<void>>(async () => {});
 
-  const startSpeechRecognitionAuto = useCallback(() => {
+  const startAutoVoiceListening = useCallback(() => {
     if (!mountedRef.current || !handsFreeRef.current) return;
     if (recognitionRef.current) return;
 
@@ -123,7 +135,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
 
     try {
       const rec = new SpeechRecCtor();
-      rec.lang = getLanguageOption(activeLangRef.current).speechLang;
+      rec.lang = 'en-IN';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.continuous = false;
@@ -132,8 +144,10 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
         const transcript = event.results?.[0]?.[0]?.transcript || '';
         setIsListening(false);
         recognitionRef.current = null;
-        if (transcript.trim()) {
-          void handleUserUtteranceRef.current(transcript);
+        if (transcript.trim() && !isLikelyEcho(transcript, lastAiTextRef.current)) {
+          void handleVoiceInputRef.current(transcript);
+        } else if (mountedRef.current && handsFreeRef.current) {
+          window.setTimeout(() => startAutoVoiceListening(), 400);
         }
       };
       rec.onerror = (ev) => {
@@ -141,7 +155,9 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
         recognitionRef.current = null;
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           setHandsFreeMic(false);
-          setMicError('Microphone blocked. Allow mic permission or tap a quick reply below.');
+          setMicNote('Allow microphone permission to reply by voice.');
+        } else if (ev.error === 'no-speech' && mountedRef.current && handsFreeRef.current) {
+          window.setTimeout(() => startAutoVoiceListening(), 400);
         }
       };
       rec.onend = () => {
@@ -152,84 +168,125 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
       recognitionRef.current = rec;
       rec.start();
       setIsListening(true);
+      setMicNote(null);
     } catch {
-      // Ignore auto-listen failure
+      // Ignore auto-start failure
     }
   }, []);
 
-  const speakUtterance = useCallback(
-    (text: string, lang: VoiceLanguage, autoListenAfter = true) => {
+  const playSpokenMessage = useCallback(
+    async (text: string, lang: VoiceLanguage, useLoudspeaker: boolean, listenAfter = true) => {
+      if (!text.trim()) return;
       stopListening();
-      const result = speechService.speakText({
+      speechService.setPreferredVoice(settings.preferredVoice);
+      await speechService.speakHumanVoice({
         text,
+        englishFallbackText: reminder?.messageEn,
         language: lang,
         speed: settings.speakingSpeed,
-        muted: !speakerOnRef.current,
-        onStart: () => setIsSpeaking(true),
+        loudspeaker: useLoudspeaker,
+        onStart: () => {
+          if (mountedRef.current) setIsSpeaking(true);
+        },
         onEnd: () => {
-          setIsSpeaking(false);
-          if (autoListenAfter && mountedRef.current && handsFreeRef.current) {
-            window.setTimeout(() => {
-              startSpeechRecognitionAuto();
-            }, 250);
+          if (mountedRef.current) {
+            setIsSpeaking(false);
+            if (listenAfter && handsFreeRef.current) {
+              window.setTimeout(() => startAutoVoiceListening(), 650);
+            }
           }
         },
       });
-      setNativeVoiceMissing(result.supported && !result.hasNativeVoice);
     },
-    [settings.speakingSpeed, startSpeechRecognitionAuto, stopListening],
+    [
+      reminder?.messageEn,
+      settings.preferredVoice,
+      settings.speakingSpeed,
+      startAutoVoiceListening,
+      stopListening,
+    ],
   );
 
-  const handleUserUtterance = useCallback(
+  const handleVoiceInput = useCallback(
     async (spoken: string) => {
       const clean = spoken.trim();
       if (!clean || !reminder) return;
 
       stopListening();
-      setMicError(null);
-      const userTurn: VoiceTurn = { role: 'user', text: clean };
-      const nextHist = [...historyRef.current, userTurn];
-      setHistory(nextHist);
-      setIsThinking(true);
+      setMicNote(null);
+      const nextHistory: VoiceTurn[] = [...historyRef.current, { role: 'user', text: clean }];
+      setHistory(nextHistory);
+      setIsPreparing(true);
 
+      let aiReply = '';
+      let stopAfter = false;
       try {
-        const res = await generateCareAiReply({
-          reminder,
-          callerName,
-          language: activeLangRef.current,
-          history: nextHist,
-          userSaid: clean,
-        });
-
-        if (!mountedRef.current) return;
-        setCurrentAiText(res.reply);
-        setHistory((prev) => [...prev, { role: 'assistant', text: res.reply }]);
-        if (res.confirmedDone) {
-          setConfirmedDone(true);
+        const groqOk = await isGroqServerConfigured();
+        if (groqOk) {
+          const res = await generateHumanSpokenMessage({
+            reminder,
+            callerName,
+            language: activeLangRef.current,
+            history: nextHistory,
+            userSaid: clean,
+            isOpening: false,
+          });
+          aiReply = res.reply;
+          if (res.reportSummary) {
+            setAiReportSummary(res.reportSummary);
+          }
+          if (res.snoozeMinutes) {
+            setSnoozeMinutes(res.snoozeMinutes);
+          }
+          if (res.needsFollowUp) {
+            setConfirmedDone(false);
+            setNeedsFollowUp(true);
+          } else if (res.confirmedDone) {
+            setConfirmedDone(true);
+            setNeedsFollowUp(false);
+            setSnoozeMinutes(undefined);
+          }
+          if (res.shouldStopListening) {
+            stopAfter = true;
+            setConversationResolved(true);
+            setHandsFreeMic(false);
+            handsFreeRef.current = false;
+          }
         }
-
-        speakUtterance(res.reply, activeLangRef.current, !res.shouldEndCall);
-      } catch (err) {
-        if (!mountedRef.current) return;
-        setMicError(err instanceof Error ? err.message : 'AI voice reply failed.');
-      } finally {
-        if (mountedRef.current) setIsThinking(false);
+      } catch {
+        // Fallback below
       }
+
+      if (!mountedRef.current) return;
+      if (!aiReply) {
+        aiReply = `Thank you for letting me know. I will update ${callerName} right away.`;
+        stopAfter = true;
+        setConversationResolved(true);
+        setHandsFreeMic(false);
+        handsFreeRef.current = false;
+      }
+
+      setIsPreparing(false);
+      setSpokenMessage(aiReply);
+      setHistory((prev) => [...prev, { role: 'assistant', text: aiReply }]);
+      await playSpokenMessage(aiReply, activeLangRef.current, loudspeakerRef.current, !stopAfter);
     },
-    [callerName, reminder, speakUtterance, stopListening],
+    [callerName, playSpokenMessage, reminder, stopListening],
   );
 
-  handleUserUtteranceRef.current = handleUserUtterance;
+  handleVoiceInputRef.current = handleVoiceInput;
 
-  const toggleManualListening = useCallback(async () => {
+  const toggleVoiceMic = useCallback(async () => {
     if (isListening) {
       setHandsFreeMic(false);
       stopListening();
       return;
     }
 
+    setConversationResolved(false);
     setHandsFreeMic(true);
-    setMicError(null);
+    handsFreeRef.current = true;
+    setMicNote(null);
     speechService.stop();
     setIsSpeaking(false);
 
@@ -240,11 +297,10 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
         .webkitSpeechRecognition;
 
     if (SpeechRecCtor) {
-      startSpeechRecognitionAuto();
+      startAutoVoiceListening();
       return;
     }
 
-    // Fallback: record audio and transcribe via backend Groq Whisper
     const groqOk = await isGroqServerConfigured();
     if (navigator.mediaDevices?.getUserMedia && groqOk) {
       try {
@@ -261,16 +317,16 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
             type: recorder.mimeType || 'audio/webm',
           });
           if (blob.size > 0) {
-            setIsThinking(true);
+            setIsPreparing(true);
             try {
-              const text = await transcribeAudioWithGroq(blob, activeLangRef.current);
-              setIsThinking(false);
+              const text = await transcribeAudioWithGroq(blob);
+              setIsPreparing(false);
               if (text) {
-                void handleUserUtterance(text);
+                void handleVoiceInput(text);
               }
-            } catch (err) {
-              setIsThinking(false);
-              setMicError(err instanceof Error ? err.message : 'Voice transcription failed.');
+            } catch {
+              setIsPreparing(false);
+              setMicNote('Could not understand voice. Please try speaking again.');
             }
           }
         };
@@ -283,12 +339,12 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
           }
         }, 5000);
       } catch {
-        setMicError('Microphone permission denied. Tap a quick reply below.');
+        setMicNote('Allow microphone access to reply by voice.');
       }
     } else {
-      setMicError('Voice input unavailable in this browser. Tap a quick reply below.');
+      setMicNote('Voice input is not supported in this browser.');
     }
-  }, [handleUserUtterance, isListening, startSpeechRecognitionAuto, stopListening]);
+  }, [handleVoiceInput, isListening, startAutoVoiceListening, stopListening]);
 
   // Ticking call timer
   useEffect(() => {
@@ -298,51 +354,54 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Opening natural Groq greeting when call is answered
+  // Guard against StrictMode double-trigger so only ONE female voice plays on call accept
   useEffect(() => {
     mountedRef.current = true;
-    let cancelled = false;
+    if (openingTriggeredRef.current) {
+      return () => {
+        mountedRef.current = false;
+        stopListening();
+        speechService.stop();
+      };
+    }
+    openingTriggeredRef.current = true;
 
-    const startCallGreeting = async () => {
+    const startHumanVoice = async () => {
       if (!reminder) return;
-      setIsThinking(true);
+      setIsPreparing(true);
+      let messageToSpeak = fallbackMessage;
+
       try {
         const groqOk = await isGroqServerConfigured();
         if (groqOk) {
-          const res = await generateCareAiReply({
+          const res = await generateHumanSpokenMessage({
             reminder,
             callerName,
             language: activeCallLanguage,
-            history: [],
             isOpening: true,
           });
-          if (cancelled || !mountedRef.current) return;
-          setCurrentAiText(res.reply);
-          setHistory([{ role: 'assistant', text: res.reply }]);
-          setIsThinking(false);
-          speakUtterance(res.reply, activeCallLanguage, true);
-          return;
+          if (res.reply) {
+            messageToSpeak = res.reply;
+          }
         }
       } catch {
-        // Fallback to scheduled reminder text if AI unreachable
+        // Fallback to scheduled reminder message
       }
 
-      if (cancelled || !mountedRef.current) return;
-      setIsThinking(false);
-      setCurrentAiText(fallbackGreeting);
-      setHistory(fallbackGreeting ? [{ role: 'assistant', text: fallbackGreeting }] : []);
-      speakUtterance(fallbackGreeting, activeCallLanguage, true);
+      if (!mountedRef.current) return;
+      setIsPreparing(false);
+      setSpokenMessage(messageToSpeak);
+      setHistory(messageToSpeak ? [{ role: 'assistant', text: messageToSpeak }] : []);
+      await playSpokenMessage(messageToSpeak, activeCallLanguage, loudspeakerRef.current, true);
     };
 
-    void startCallGreeting();
+    void startHumanVoice();
 
     return () => {
-      cancelled = true;
       mountedRef.current = false;
       stopListening();
       speechService.stop();
     };
-    // Only run once when the call connects
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -350,68 +409,81 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     setActiveCallLanguage(nextLang);
     if (!reminder) return;
 
-    setIsThinking(true);
+    setIsPreparing(true);
     let nextText = await translateTextWithGroq({
-      text: currentAiText || reminder.messageEn,
+      text: spokenMessage || reminder.messageEn,
       targetLanguage: nextLang,
     });
-    setIsThinking(false);
+    if (!mountedRef.current) return;
+    setIsPreparing(false);
 
     if (!nextText) {
-      nextText = CATEGORY_META[reminder.category].buildMessageByLang(
+      nextText = getCategoryMeta(reminder.category).buildMessageByLang(
         nextLang,
         reminder.memberName.split(' ')[0] || 'Loved One',
       );
     }
 
-    setCurrentAiText(nextText);
+    setSpokenMessage(nextText);
     setHistory((prev) => [...prev, { role: 'assistant', text: nextText }]);
-    speakUtterance(nextText, nextLang, true);
+    await playSpokenMessage(nextText, nextLang, loudspeaker, !conversationResolved);
   };
 
   const handleReplay = () => {
-    speakUtterance(currentAiText, activeCallLanguage, true);
+    void playSpokenMessage(spokenMessage, activeCallLanguage, loudspeaker, !conversationResolved);
   };
 
-  const handleToggleSpeaker = () => {
-    const next = !speakerOn;
-    setSpeakerOn(next);
-    speakerOnRef.current = next;
-    if (!next) {
-      speechService.stop();
-      setIsSpeaking(false);
+  const handleToggleOutputMode = () => {
+    const next = !loudspeaker;
+    setLoudspeaker(next);
+    loudspeakerRef.current = next;
+    if (isSpeaking) {
+      void playSpokenMessage(spokenMessage, activeCallLanguage, next, !conversationResolved);
     }
   };
 
-  const handleTextSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!textInput.trim()) return;
-    const msg = textInput;
-    setTextInput('');
-    void handleUserUtterance(msg);
-  };
-
-  const handleFinishCall = () => {
+  const handleEndCall = () => {
     stopListening();
     speechService.stop();
-
-    const userReplies = history.filter((t) => t.role === 'user').map((t) => t.text);
-    const lastUserMsg = userReplies[userReplies.length - 1];
     const receiverName = reminder?.memberName || 'Receiver';
     const durationStr = formatCallDuration(elapsedSeconds);
+    const userReplies = history.filter((t) => t.role === 'user').map((t) => t.text);
+    const lastReply = userReplies[userReplies.length - 1];
 
-    const summary = lastUserMsg
-      ? `${receiverName} said: "${lastUserMsg}" • ${confirmedDone ? 'Confirmed Done' : 'Completed'} (${durationStr})`
-      : `${receiverName} attended the voice call (${durationStr}).`;
+    const headline =
+      aiReportSummary ||
+      (lastReply
+        ? `${receiverName} said "${lastReply}" (${
+            snoozeMinutes
+              ? `Snoozed ${snoozeMinutes} mins`
+              : needsFollowUp
+                ? 'Needs follow-up'
+                : 'Confirmed Done'
+          })`
+        : `${receiverName} attended "${reminder?.title || 'Voice Reminder'}" (${durationStr}).`);
 
-    endActiveCall(elapsedSeconds, { confirmedDone, summary });
+    const transcriptLines = history.map((turn) => {
+      const label = turn.role === 'assistant' ? 'AI' : receiverName;
+      return `${label}: ${turn.text}`;
+    });
+
+    const summary =
+      transcriptLines.length > 0
+        ? `${headline}\n---\n${transcriptLines.join('\n')}`
+        : headline;
+
+    endActiveCall(elapsedSeconds, {
+      confirmedDone: !needsFollowUp && confirmedDone,
+      snoozeMinutes,
+      summary,
+    });
   };
 
   const langOpt = getLanguageOption(activeCallLanguage);
 
   return (
     <div className="min-h-screen bg-light-primary text-light-on-primary font-body">
-      <main className="min-h-screen w-full max-w-[390px] mx-auto flex flex-col justify-between px-page-margin py-gutter-lg gap-gutter-md">
+      <main className="min-h-screen w-full max-w-[390px] mx-auto flex flex-col justify-between px-page-margin py-gutter-xl">
         {/* Top Status & 5-Language Selector */}
         <header className="flex items-center justify-between gap-gutter-sm">
           <div className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-on-primary/15 text-light-on-primary">
@@ -440,215 +512,168 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
           </label>
         </header>
 
-        {/* Caller Profile & Animated Voice Waveform */}
-        <section className="flex flex-col items-center text-center gap-gutter-sm my-auto">
+        {/* Clean Phone Call View: Caller Avatar, Name, Status & Voice Waveform */}
+        <section className="flex flex-col items-center text-center gap-gutter-lg my-auto">
           <Avatar
             src={callerAvatar}
             name={callerName}
-            className="w-20 h-20 rounded-full border-4 border-light-on-primary/80 shadow-lg"
+            className="w-28 h-28 rounded-full border-4 border-light-on-primary/80 shadow-xl"
           />
 
-          <div className="flex flex-col gap-gutter-xs">
-            <h1 className="font-headline text-headline-md text-light-on-primary">{callerName}</h1>
-            <p className="font-body text-body-md text-light-on-primary/85">
-              Live AI Voice Call • {langOpt.label} ({langOpt.nativeLabel})
+          <div className="flex flex-col items-center gap-gutter-xs">
+            <h1 className="font-display text-display-lg-mobile text-light-on-primary">
+              {callerName}
+            </h1>
+            <p className="font-body text-body-lg text-light-on-primary/90">
+              {reminder?.title || 'Voice Reminder'} • {langOpt.shortLabel}
             </p>
+            <span className="inline-flex items-center gap-1.5 px-gutter-md py-1 mt-1 rounded-full bg-light-on-primary/15 font-label text-label-sm text-light-on-primary">
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                {isPreparing
+                  ? 'auto_awesome'
+                  : isListening
+                    ? 'mic'
+                    : conversationResolved
+                      ? 'check_circle'
+                      : loudspeaker
+                        ? 'volume_up'
+                        : 'phone_in_talk'}
+              </span>
+              <span>
+                {isPreparing
+                  ? 'Connecting...'
+                  : isSpeaking
+                    ? loudspeaker
+                      ? 'Speaking (Loudspeaker)'
+                      : 'Speaking (Earpiece)'
+                    : isListening
+                      ? 'Listening to your voice...'
+                      : conversationResolved
+                        ? 'Confirmed — Tap End Call'
+                        : 'Tap Speak to Reply'}
+              </span>
+            </span>
           </div>
 
           {/* Animated Voice Waveform */}
           <div
-            className="flex items-center justify-center gap-gutter-xs h-12 px-gutter-md"
-            aria-label={isSpeaking ? 'Voice waveform playing' : 'Voice waveform ready'}
+            className="flex items-center justify-center gap-gutter-xs h-16 px-gutter-md"
+            aria-label={isSpeaking || isListening ? 'Voice active' : 'Voice ready'}
           >
             <span
-              className={`w-1.5 h-7 rounded-full bg-light-on-primary/80 ${
+              className={`w-2 h-8 rounded-full bg-light-on-primary/80 ${
                 isSpeaking || isListening ? 'wave-bar' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-11 rounded-full bg-light-on-primary ${
+              className={`w-2 h-14 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-1' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-9 rounded-full bg-light-on-primary/90 ${
+              className={`w-2 h-11 rounded-full bg-light-on-primary/90 ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-2' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-12 rounded-full bg-light-on-primary ${
+              className={`w-2 h-16 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-3' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-8 rounded-full bg-light-on-primary/85 ${
+              className={`w-2 h-10 rounded-full bg-light-on-primary/85 ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-1' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-11 rounded-full bg-light-on-primary ${
+              className={`w-2 h-14 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-2' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-1.5 h-6 rounded-full bg-light-on-primary/80 ${
+              className={`w-2 h-8 rounded-full bg-light-on-primary/80 ${
                 isSpeaking || isListening ? 'wave-bar' : 'wave-bar-idle'
               }`}
             />
           </div>
 
-          {/* Spoken Reminder & Interactive AI Conversation Card */}
-          <div className="w-full rounded-lg bg-light-surface-container-lowest text-light-on-surface p-gutter-md shadow-lg flex flex-col gap-gutter-sm text-left">
-            <div className="flex items-center justify-between gap-gutter-xs">
-              <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm">
-                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                  {isThinking
-                    ? 'auto_awesome'
-                    : isListening
-                      ? 'mic'
-                      : speakerOn
-                        ? 'volume_up'
-                        : 'volume_off'}
-                </span>
-                <span>
-                  {isThinking
-                    ? 'CareConnect Thinking...'
-                    : isListening
-                      ? 'Listening — Speak now...'
-                      : !speakerOn
-                        ? 'Speaker Muted'
-                        : isSpeaking
-                          ? 'AI Speaking...'
-                          : 'Tap Mic or Say Hello'}
-                </span>
-              </span>
-              <span className="font-label text-label-sm text-light-on-surface-variant">
-                {confirmedDone ? 'Confirmed ✓' : category.label}
-              </span>
-            </div>
-
-            {/* Conversation History */}
-            <div className="max-h-36 overflow-y-auto flex flex-col gap-2 pr-1">
-              {history.slice(-4).map((turn, idx) => (
-                <div
-                  key={idx}
-                  className={`rounded-md px-3 py-2 text-body-md ${
-                    turn.role === 'assistant'
-                      ? 'bg-light-surface-container-low text-light-on-surface'
-                      : 'bg-light-secondary-container/70 text-light-on-secondary-container self-end'
-                  }`}
-                >
-                  <span className="font-label text-label-sm block opacity-75">
-                    {turn.role === 'assistant' ? 'CareConnect AI' : reminder?.memberName || 'You'}
-                  </span>
-                  <span>{turn.text}</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Quick-Tap Reply Chips */}
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {['Hello', 'Yes, I took it', 'Remind me in 10 mins'].map((phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  disabled={isThinking}
-                  onClick={() => void handleUserUtterance(phrase)}
-                  className="px-2.5 py-1 rounded-full bg-light-surface-container text-light-primary font-label text-label-sm hover:bg-light-secondary-container disabled:opacity-50"
-                >
-                  &ldquo;{phrase}&rdquo;
-                </button>
-              ))}
-            </div>
-
-            <form onSubmit={handleTextSubmit} className="flex items-center gap-1.5 pt-1">
-              <input
-                type="text"
-                value={textInput}
-                onChange={(e) => setTextInput(e.target.value)}
-                placeholder={`Speak or type in ${langOpt.shortLabel}...`}
-                className="flex-1 min-h-10 px-3 rounded-md bg-light-surface border border-light-outline-variant font-body text-body-md text-light-on-surface focus:border-light-primary focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={isThinking || !textInput.trim()}
-                aria-label="Send message to AI"
-                className="w-10 h-10 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center disabled:opacity-50"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  send
-                </span>
-              </button>
-            </form>
-
-            {micError && <p className="font-body text-label-sm text-light-error">{micError}</p>}
-
-            {nativeVoiceMissing && (
-              <p className="font-body text-label-sm text-warning">
-                Note: Your browser has no native {langOpt.label} TTS voice installed—AI conversation
-                still displays in {langOpt.label}.
-              </p>
-            )}
-          </div>
+          {micNote && (
+            <p className="font-body text-body-md text-light-on-primary/90 px-gutter-md">
+              {micNote}
+            </p>
+          )}
         </section>
 
-        {/* Bottom Call Controls & Prominent End Call Button */}
-        <footer className="flex flex-col items-center gap-gutter-md pb-gutter-xs">
+        {/* Bottom Call Controls: Replay + Voice Mic + Earpiece/Speaker + End Call */}
+        <footer className="flex flex-col items-center gap-gutter-lg pb-gutter-sm">
           <div className="flex items-center justify-center gap-gutter-lg">
-            <button
-              type="button"
-              onClick={handleReplay}
-              className="w-14 h-14 rounded-full bg-light-on-primary/15 text-light-on-primary flex items-center justify-center hover:bg-light-on-primary/25 active:scale-95 transition-transform"
-              aria-label="Replay Message"
-            >
-              <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
-                replay
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void toggleManualListening()}
-              disabled={isThinking}
-              className={`w-16 h-16 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform ${
-                isListening
-                  ? 'bg-success text-on-success ring-4 ring-light-on-primary/40'
-                  : 'bg-light-surface-container-lowest text-light-primary'
-              }`}
-              aria-label={isListening ? 'Pause Mic' : 'Tap to Speak to AI'}
-            >
-              <span
-                className="material-symbols-outlined text-[30px]"
-                style={{ fontVariationSettings: "'FILL' 1" }}
-                aria-hidden="true"
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={handleReplay}
+                className="w-14 h-14 rounded-full bg-light-on-primary/15 text-light-on-primary flex items-center justify-center hover:bg-light-on-primary/25 active:scale-95 transition-transform"
+                aria-label="Replay Message"
               >
-                {isListening ? 'graphic_eq' : 'mic'}
-              </span>
-            </button>
+                <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
+                  replay
+                </span>
+              </button>
+              <span className="font-label text-label-sm text-light-on-primary/85">Replay</span>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleToggleSpeaker}
-              className={`w-14 h-14 rounded-full flex items-center justify-center shadow-sm transition-colors ${
-                speakerOn
-                  ? 'bg-light-surface-container-lowest text-light-primary'
-                  : 'bg-light-on-primary/15 text-light-on-primary'
-              }`}
-              aria-label={speakerOn ? 'Speaker On' : 'Speaker Muted'}
-            >
-              <span
-                className="material-symbols-outlined text-[26px]"
-                style={speakerOn ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                aria-hidden="true"
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void toggleVoiceMic()}
+                disabled={isPreparing}
+                className={`w-16 h-16 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform ${
+                  isListening
+                    ? 'bg-success text-on-success ring-4 ring-light-on-primary/40'
+                    : 'bg-light-surface-container-lowest text-light-primary'
+                }`}
+                aria-label={isListening ? 'Listening' : 'Speak Reply'}
               >
-                {speakerOn ? 'volume_up' : 'volume_off'}
+                <span
+                  className="material-symbols-outlined text-[30px]"
+                  style={{ fontVariationSettings: "'FILL' 1" }}
+                  aria-hidden="true"
+                >
+                  {isListening ? 'graphic_eq' : 'mic'}
+                </span>
+              </button>
+              <span className="font-label text-label-sm text-light-on-primary/85">
+                {isListening ? 'Listening' : 'Speak'}
               </span>
-            </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={handleToggleOutputMode}
+                className={`w-14 h-14 rounded-full flex items-center justify-center shadow-sm transition-colors ${
+                  loudspeaker
+                    ? 'bg-light-surface-container-lowest text-light-primary'
+                    : 'bg-light-on-primary/20 text-light-on-primary border border-light-on-primary/40'
+                }`}
+                aria-label={loudspeaker ? 'Loudspeaker On' : 'Phone Earpiece Mode'}
+              >
+                <span
+                  className="material-symbols-outlined text-[26px]"
+                  style={loudspeaker ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                  aria-hidden="true"
+                >
+                  {loudspeaker ? 'volume_up' : 'phone_in_talk'}
+                </span>
+              </button>
+              <span className="font-label text-label-sm text-light-on-primary/85">
+                {loudspeaker ? 'Speaker' : 'Earpiece'}
+              </span>
+            </div>
           </div>
 
           <button
             type="button"
-            onClick={handleFinishCall}
+            onClick={handleEndCall}
             className="w-full min-h-14 rounded-full bg-call-decline text-on-call-decline shadow-xl flex items-center justify-center gap-gutter-sm hover:opacity-95 active:scale-[0.98] transition-transform duration-state-change ease-state-change"
           >
             <span
@@ -658,7 +683,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
             >
               call_end
             </span>
-            <span className="font-label text-label-lg">End Call &amp; Send Report</span>
+            <span className="font-label text-label-lg">End Call</span>
           </button>
         </footer>
       </main>

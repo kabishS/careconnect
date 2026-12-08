@@ -11,6 +11,29 @@ import {
 import { DEFAULT_SETTINGS } from '../data/categories';
 
 const LOCAL_RINGTONE_KEY = 'careconnect_ringtone_pref';
+const LOCAL_VOICE_KEY = 'careconnect_voice_pref';
+const LOCAL_CUSTOM_CAT_MAP_KEY = 'careconnect_custom_cat_map';
+
+function loadCustomCategoryMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CUSTOM_CAT_MAP_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCustomCategoryEntry(reminderId: string, customCategory: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = loadCustomCategoryMap();
+    map[reminderId] = customCategory;
+    window.localStorage.setItem(LOCAL_CUSTOM_CAT_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
 
 function loadLocalRingtone(): RingtoneId {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS.ringtone;
@@ -22,6 +45,20 @@ function saveLocalRingtone(id: RingtoneId): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(LOCAL_RINGTONE_KEY, id);
+  } catch {
+    // Ignore
+  }
+}
+
+function loadLocalVoice(): string {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS.preferredVoice;
+  return window.localStorage.getItem(LOCAL_VOICE_KEY) || DEFAULT_SETTINGS.preferredVoice;
+}
+
+function saveLocalVoice(voice: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_VOICE_KEY, voice);
   } catch {
     // Ignore
   }
@@ -123,6 +160,8 @@ function mapReminder(
   callerMap?: Map<string, { name: string; avatarUrl: string }>,
 ): Reminder {
   const caller = callerMap?.get(row.user_id);
+  const customMap = loadCustomCategoryMap();
+  const resolvedCategory = customMap[row.id] || row.category;
   return {
     id: row.id,
     userId: row.user_id,
@@ -134,7 +173,7 @@ function mapReminder(
     title: row.title,
     messageEn: row.message_en,
     messageTa: row.message_ta,
-    category: row.category,
+    category: resolvedCategory,
     date: row.date,
     time: row.time,
     repeat: row.repeat,
@@ -289,8 +328,9 @@ export async function fetchUserWorkspace(
         speakingSpeed: s.speaking_speed,
         autoSpeakerphone: s.auto_speakerphone,
         ringtone: s.ringtone || loadLocalRingtone(),
+        preferredVoice: loadLocalVoice(),
       }
-    : { ...DEFAULT_SETTINGS, ringtone: loadLocalRingtone() };
+    : { ...DEFAULT_SETTINGS, ringtone: loadLocalRingtone(), preferredVoice: loadLocalVoice() };
 
   return {
     familyMembers: ((membersRes.data || []) as DbMemberRow[]).map(mapMember),
@@ -415,6 +455,19 @@ export async function upsertReminderRow(
       .eq('id', input.id)
       .select('*')
       .single<DbReminderRow>();
+
+    if (error && error.message.includes('reminders_category_check')) {
+      const retry = await client
+        .from('reminders')
+        .update({ ...payload, category: 'daily' })
+        .eq('id', input.id)
+        .select('*')
+        .single<DbReminderRow>();
+      if (retry.error) throw new Error(retry.error.message);
+      saveCustomCategoryEntry(retry.data.id, input.category);
+      return { ...mapReminder(retry.data), category: input.category };
+    }
+
     if (error) throw new Error(error.message);
     return mapReminder(data);
   }
@@ -424,6 +477,18 @@ export async function upsertReminderRow(
     .insert(payload)
     .select('*')
     .single<DbReminderRow>();
+
+  if (error && error.message.includes('reminders_category_check')) {
+    const retry = await client
+      .from('reminders')
+      .insert({ ...payload, category: 'daily' })
+      .select('*')
+      .single<DbReminderRow>();
+    if (retry.error) throw new Error(retry.error.message);
+    saveCustomCategoryEntry(retry.data.id, input.category);
+    return { ...mapReminder(retry.data), category: input.category };
+  }
+
   if (error) throw new Error(error.message);
   return mapReminder(data);
 }
@@ -432,6 +497,8 @@ export async function patchReminderRow(
   reminderId: string,
   patch: Partial<{
     status: Reminder['status'];
+    date: string;
+    time: string;
     lastTriggeredKey: string | null;
     completedAt: string | null;
   }>,
@@ -441,6 +508,8 @@ export async function patchReminderRow(
 
   const dbPatch: Record<string, unknown> = {};
   if (patch.status !== undefined) dbPatch.status = patch.status;
+  if (patch.date !== undefined) dbPatch.date = patch.date;
+  if (patch.time !== undefined) dbPatch.time = patch.time;
   if (patch.lastTriggeredKey !== undefined) dbPatch.last_triggered_key = patch.lastTriggeredKey;
   if (patch.completedAt !== undefined) dbPatch.completed_at = patch.completedAt;
 
@@ -457,6 +526,7 @@ export async function deleteReminderRow(reminderId: string): Promise<void> {
 
 export async function saveUserSettings(userId: string, settings: AppSettings): Promise<void> {
   saveLocalRingtone(settings.ringtone);
+  saveLocalVoice(settings.preferredVoice);
   const client = getSupabaseClient();
   if (!client) throw new Error('Supabase is not configured.');
 

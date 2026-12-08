@@ -39,7 +39,7 @@ create table if not exists public.reminders (
   title text not null,
   message_en text not null,
   message_ta text not null default '',
-  category text not null check (category in ('medicine', 'water', 'homework', 'daily')),
+  category text not null,
   date text not null,
   time text not null,
   repeat text not null default 'daily' check (repeat in ('daily', 'once', 'weekdays', 'weekly')),
@@ -60,7 +60,7 @@ create table if not exists public.user_settings (
   full_screen_call_alerts boolean not null default true,
   missed_reminder_alerts boolean not null default true,
   speaking_speed text not null default 'calm' check (speaking_speed in ('calm', 'normal')),
-  auto_speakerphone boolean not null default true,
+  auto_speakerphone boolean not null default false,
   ringtone text not null default 'marimba',
   updated_at timestamptz not null default now()
 );

@@ -1,14 +1,31 @@
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_AUDIO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const GROQ_TTS_URL = 'https://api.groq.com/openai/v1/audio/speech';
 const GROQ_CHAT_MODEL = 'openai/gpt-oss-20b';
 const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
+const GROQ_TTS_MODEL = 'canopylabs/orpheus-v1-english';
 
-const LANGUAGE_LABELS = {
-  en: { label: 'English', nativeLabel: 'English' },
-  ta: { label: 'Tamil', nativeLabel: 'தமிழ்' },
-  hi: { label: 'Hindi', nativeLabel: 'हिन्दी' },
-  te: { label: 'Telugu', nativeLabel: 'తెలుగు' },
-  ml: { label: 'Malayalam', nativeLabel: 'മലയാളം' },
+const LANGUAGE_INSTRUCTIONS = {
+  en: {
+    name: 'English',
+    rule: 'Write in warm, natural everyday English.',
+  },
+  ta: {
+    name: 'Tanglish (Tamil written in easy-to-pronounce English words)',
+    rule: 'Write STRICTLY in simple, clear Tanglish using short, easy-to-pronounce words written ONLY in English letters (e.g. "Vanakkam Vimala, Kabish ungalukku tablet edukka sonnanga. Oru glass thanniyoda tablet eduthu konga."). Break long compound words with spaces so voice synthesis pronounces them naturally. NEVER use Tamil Unicode script.',
+  },
+  hi: {
+    name: 'Hinglish (Hindi written in English letters)',
+    rule: 'Write STRICTLY in Hinglish (natural spoken Hindi mixed with simple English words, written ONLY in English/Roman letters like "Namaste Vimala, Kabish ne aapko tablet lene ke liye yaad dilaya hai. Ek glass paani ke saath le lijiye."). NEVER use Devanagari/Hindi script.',
+  },
+  te: {
+    name: 'Tenglish (Telugu written in English letters)',
+    rule: 'Write STRICTLY in Tenglish (natural spoken Telugu mixed with simple English words, written ONLY in English/Roman letters like "Namaskaram Vimala, Kabish meeku tablet vesukovadaniki reminder pampincharu. Oka glass neellatho vesukondi."). NEVER use Telugu script.',
+  },
+  ml: {
+    name: 'Manglish (Malayalam written in English letters)',
+    rule: 'Write STRICTLY in Manglish (natural spoken Malayalam mixed with simple English words, written ONLY in English/Roman letters like "Namaskaram Vimala, Kabish ningalkku tablet kazhikkan reminder ayachittundu. Oru glass vellathodu koodi kazhikkoo."). NEVER use Malayalam script.',
+  },
 };
 
 function cleanSpokenText(raw) {
@@ -56,33 +73,51 @@ export function createGroqMiddleware(getApiKey) {
       if (urlPath === '/api/ai/reply' && req.method === 'POST') {
         const raw = await readBodyBuffer(req);
         const body = JSON.parse(raw.toString('utf8') || '{}');
-        const { reminder = {}, callerName = 'Family', language = 'en', history = [], userSaid = '', isOpening = false } = body;
+        const {
+          reminder = {},
+          callerName = 'Family',
+          language = 'en',
+          history = [],
+          userSaid = '',
+          isOpening = true,
+        } = body;
 
-        const langOpt = LANGUAGE_LABELS[language] || LANGUAGE_LABELS.en;
+        const langCfg = LANGUAGE_INSTRUCTIONS[language] || LANGUAGE_INSTRUCTIONS.en;
+        const receiverName = reminder.memberName || 'their loved one';
 
         const systemPrompt = [
-          `You are CareConnect, a warm, caring, human-sounding family care voice assistant calling ${reminder.memberName || 'your loved one'} on behalf of ${callerName}.`,
-          `Scheduled reminder: "${reminder.title || 'Health Reminder'}" (${reminder.category || 'care'}).`,
-          `Reminder details: "${reminder.messageEn || ''}".`,
-          `Speak STRICTLY in ${langOpt.label} (${langOpt.nativeLabel}) in natural conversational everyday speech.`,
-          `Keep each reply short (1 to 2 warm spoken sentences, like a real phone call). Never use markdown, emojis, bullet points, or quotation marks.`,
+          `You are ${callerName}'s warm, caring personal voice helper calling ${receiverName} on the phone.`,
+          `Reminder title: "${reminder.title || 'Health Reminder'}" (${reminder.category || 'care'}).`,
+          `Reminder message: "${reminder.messageEn || ''}".`,
+          `Language requirement for "reply": ${langCfg.rule}`,
+          `Sound like a real, affectionate human family member talking naturally on a phone call—never robotic templates, never markdown, emojis, bullet points, or quotation marks.`,
           isOpening
-            ? `This is the start of the call right after they answered. Greet them warmly by name, say ${callerName} asked you to check in about "${reminder.title || 'their reminder'}", and invite them to reply.`
-            : `Listen to what they just said and respond naturally like a caring family helper. If they ask a question, answer kindly. If they confirm they completed it, praise them warmly, tell them you will report back to ${callerName}, and say a gentle goodbye. If they ask to wait or remind later, acknowledge kindly.`,
+            ? `Deliver a short, warm 2-sentence spoken phone message greeting ${receiverName} by name, mentioning ${callerName} sent this reminder, and gently reminding them what to do right now.`
+            : `The receiver (${receiverName}) just replied to you. Check the conversation history! NEVER repeat the reminder instruction again if you already delivered it or if they already thanked you or confirmed. If they say they finished or will do it now, reply with a short warm 1-sentence closing goodbye. If they explain a difficulty, delay, or need extra time (e.g. "the work is hard so I need extra hours", "not able now", "remind later"), reassure them kindly in 1 short sentence and tell them you will inform ${callerName}.`,
+          `Respond strictly as a JSON object with keys:`,
+          `- "reply": string (your short spoken response in ${langCfg.name})`,
+          `- "confirmedDone": boolean (true ONLY if ${receiverName} confirmed they completed or are doing the task right now; false if they asked for extra time, could not do it, or need a follow-up)`,
+          `- "needsFollowUp": boolean (true if ${receiverName} needs extra time, cannot do it now, needs help/refill, or asked to remind later)`,
+          `- "snoozeMinutes": number or null (minutes if they asked to be reminded later, e.g. 15 or 60, else null)`,
+          `- "reportSummary": string (a clear 1-sentence English report for ${callerName} summarizing ${receiverName}'s status, e.g. "${receiverName} needs extra hours because the work is hard." or "${receiverName} confirmed taking the tablet.")`,
         ].join(' ');
 
         const messages = [
           { role: 'system', content: systemPrompt },
-          ...(Array.isArray(history) ? history.slice(-8) : []).map((t) => ({
+          ...(Array.isArray(history) ? history.slice(-6) : []).map((t) => ({
             role: t.role === 'user' ? 'user' : 'assistant',
             content: String(t.text || ''),
           })),
         ];
 
-        if (!isOpening && userSaid) {
-          messages.push({ role: 'user', content: String(userSaid) });
-        } else if (isOpening) {
-          messages.push({ role: 'user', content: '(The receiver just answered the phone call. Greet them warmly and deliver the reminder.)' });
+        if (!isOpening && String(userSaid).trim()) {
+          messages.push({ role: 'user', content: String(userSaid).trim() });
+        } else {
+          messages.push({
+            role: 'user',
+            content:
+              'The receiver just picked up the phone call. Speak the warm human reminder message now.',
+          });
         }
 
         const groqRes = await fetch(GROQ_CHAT_URL, {
@@ -94,9 +129,10 @@ export function createGroqMiddleware(getApiKey) {
           body: JSON.stringify({
             model: GROQ_CHAT_MODEL,
             reasoning_effort: 'low',
+            response_format: { type: 'json_object' },
             messages,
-            max_tokens: 240,
-            temperature: 0.6,
+            max_tokens: 320,
+            temperature: 0.5,
           }),
         });
 
@@ -106,72 +142,61 @@ export function createGroqMiddleware(getApiKey) {
         }
 
         const data = await groqRes.json();
-        const reply = cleanSpokenText(data?.choices?.[0]?.message?.content || '');
+        const rawContent = String(data?.choices?.[0]?.message?.content || '{}');
+        let parsed = {};
+        try {
+          parsed = JSON.parse(rawContent);
+        } catch {
+          parsed = { reply: cleanSpokenText(rawContent) };
+        }
+
+        const reply = cleanSpokenText(parsed.reply || '') || reminder.messageEn || 'Take care!';
         const lowerUser = String(userSaid || '').toLowerCase();
-        const confirmedDone =
+        const fallbackSnoozeMatch = lowerUser.match(/(\d+)\s*(min|mins|minute|minutes)/i);
+        const snoozeMinutes =
+          typeof parsed.snoozeMinutes === 'number' && parsed.snoozeMinutes > 0
+            ? parsed.snoozeMinutes
+            : fallbackSnoozeMatch
+              ? Number(fallbackSnoozeMatch[1])
+              : undefined;
+
+        const needsFollowUp =
           !isOpening &&
-          (/\b(yes|done|took|taken|finished|completed|drank|ok|okay|sure|already)\b/i.test(lowerUser) ||
-            /(ஆமாம்|எடுத்து|குடித்தேன்|முடிந்தது|சரி|சாப்பிட்டேன்|हाँ|ले लिया|पी लिया|అవును|వేసుకున్నాను|അതെ|കഴിച്ചു)/i.test(
-              userSaid,
+          (Boolean(parsed.needsFollowUp) ||
+            Boolean(snoozeMinutes) ||
+            /\b(not|can't|cannot|unable|later|extra|hard|difficult|finished|empty|busy|outside|need more time)\b/i.test(
+              lowerUser,
             ));
-        const shouldEndCall =
-          !isOpening &&
-          confirmedDone &&
-          /\b(bye|goodbye|thank|thanks|see you)\b/i.test(lowerUser);
+
+        const confirmedDone =
+          !isOpening && !needsFollowUp && (Boolean(parsed.confirmedDone) || !needsFollowUp);
+
+        const reportSummary = !isOpening
+          ? cleanSpokenText(parsed.reportSummary || '') ||
+            `${receiverName}: ${cleanSpokenText(userSaid)}`
+          : '';
+
+        const shouldStopListening = !isOpening && (confirmedDone || needsFollowUp);
 
         return sendJson(res, 200, {
-          reply: reply || reminder.messageEn || 'Take care!',
+          reply,
           confirmedDone,
-          shouldEndCall,
+          needsFollowUp,
+          snoozeMinutes,
+          reportSummary,
+          shouldStopListening,
         });
-      }
-
-      if (urlPath === '/api/ai/translate' && req.method === 'POST') {
-        const raw = await readBodyBuffer(req);
-        const body = JSON.parse(raw.toString('utf8') || '{}');
-        const { text = '', targetLanguage = 'en' } = body;
-        const langOpt = LANGUAGE_LABELS[targetLanguage] || LANGUAGE_LABELS.en;
-
-        const groqRes = await fetch(GROQ_CHAT_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: GROQ_CHAT_MODEL,
-            reasoning_effort: 'low',
-            messages: [
-              {
-                role: 'system',
-                content: `Translate the family care reminder naturally into ${langOpt.label} (${langOpt.nativeLabel}). Return ONLY the translated sentence with no quotes or extra text.`,
-              },
-              { role: 'user', content: String(text) },
-            ],
-            max_tokens: 180,
-            temperature: 0.2,
-          }),
-        });
-
-        if (!groqRes.ok) {
-          return sendJson(res, 200, { translated: text });
-        }
-        const data = await groqRes.json();
-        const translated = cleanSpokenText(data?.choices?.[0]?.message?.content || '') || text;
-        return sendJson(res, 200, { translated });
       }
 
       if (urlPath === '/api/ai/transcribe' && req.method === 'POST') {
         const raw = await readBodyBuffer(req);
         const contentType = req.headers['content-type'] || 'audio/webm';
-        const urlObj = new URL(req.url, 'http://localhost');
-        const language = urlObj.searchParams.get('language') || 'en';
 
         const formData = new FormData();
         const blob = new Blob([raw], { type: contentType });
         formData.append('file', blob, 'voice.webm');
         formData.append('model', GROQ_WHISPER_MODEL);
-        formData.append('language', language);
+        formData.append('language', 'en');
 
         const groqRes = await fetch(GROQ_AUDIO_URL, {
           method: 'POST',
@@ -185,6 +210,76 @@ export function createGroqMiddleware(getApiKey) {
         }
         const data = await groqRes.json();
         return sendJson(res, 200, { text: String(data?.text || '').trim() });
+      }
+
+      if (urlPath === '/api/ai/tts' && req.method === 'POST') {
+        const raw = await readBodyBuffer(req);
+        const body = JSON.parse(raw.toString('utf8') || '{}');
+        const { text = '', voice = 'tara' } = body;
+
+        if (!String(text).trim()) {
+          return sendJson(res, 400, { error: 'Text is required for TTS.' });
+        }
+
+        const ttsRes = await fetch(GROQ_TTS_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: GROQ_TTS_MODEL,
+            input: cleanSpokenText(text),
+            voice,
+            response_format: 'wav',
+          }),
+        });
+
+        if (!ttsRes.ok) {
+          const errText = await ttsRes.text();
+          return sendJson(res, ttsRes.status, { error: errText });
+        }
+
+        const audioBuf = Buffer.from(await ttsRes.arrayBuffer());
+        res.statusCode = 200;
+        res.setHeader('Content-Type', ttsRes.headers.get('content-type') || 'audio/wav');
+        res.setHeader('Content-Length', String(audioBuf.length));
+        return res.end(audioBuf);
+      }
+
+      if (urlPath === '/api/ai/translate' && req.method === 'POST') {
+        const raw = await readBodyBuffer(req);
+        const body = JSON.parse(raw.toString('utf8') || '{}');
+        const { text = '', targetLanguage = 'en' } = body;
+        const langCfg = LANGUAGE_INSTRUCTIONS[targetLanguage] || LANGUAGE_INSTRUCTIONS.en;
+
+        const groqRes = await fetch(GROQ_CHAT_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: GROQ_CHAT_MODEL,
+            reasoning_effort: 'low',
+            messages: [
+              {
+                role: 'system',
+                content: `Rewrite this family care phone message naturally. ${langCfg.rule} Return ONLY the spoken sentence with no quotes or extra text.`,
+              },
+              { role: 'user', content: String(text) },
+            ],
+            max_tokens: 180,
+            temperature: 0.25,
+          }),
+        });
+
+        if (!groqRes.ok) {
+          return sendJson(res, 200, { translated: text });
+        }
+        const data = await groqRes.json();
+        const translated = cleanSpokenText(data?.choices?.[0]?.message?.content || '') || text;
+        return sendJson(res, 200, { translated });
       }
 
       return sendJson(res, 404, { error: 'Not found' });

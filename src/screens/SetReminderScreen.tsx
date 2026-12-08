@@ -2,10 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { LanguageSelector } from '../components/LanguageSelector';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META, getLanguageOption, getTodayDateStr } from '../data/categories';
+import {
+  CATEGORY_META,
+  getCategoryMeta,
+  getLanguageOption,
+  getTodayDateStr,
+  loadCustomCategories,
+  saveCustomCategories,
+} from '../data/categories';
 import { translateTextWithGroq } from '../services/groqVoiceService';
 import { speechService } from '../services/speechService';
-import { Reminder, ReminderCategory, RepeatFrequency, VoiceLanguage } from '../types';
+import {
+  BuiltInCategory,
+  Reminder,
+  ReminderCategory,
+  RepeatFrequency,
+  VoiceLanguage,
+} from '../types';
 
 export const SetReminderScreen: React.FC = () => {
   const {
@@ -37,20 +50,39 @@ export const SetReminderScreen: React.FC = () => {
 
   const [selectedMemberId, setSelectedMemberId] = useState(initialMember?.id || '');
   const [phone, setPhone] = useState(existingReminder?.memberPhone || initialMember?.phone || '');
+  const [customCategories, setCustomCategories] = useState<string[]>(() => {
+    const saved = loadCustomCategories();
+    if (
+      existingReminder?.category &&
+      !(existingReminder.category in CATEGORY_META) &&
+      !saved.includes(existingReminder.category)
+    ) {
+      return [...saved, existingReminder.category];
+    }
+    return saved;
+  });
+  const [showCustomInput, setShowCustomInput] = useState(false);
+  const [customInput, setCustomInput] = useState('');
   const [category, setCategory] = useState<ReminderCategory>(
     existingReminder?.category || 'medicine',
   );
   const [title, setTitle] = useState(
-    existingReminder?.title || CATEGORY_META.medicine.defaultTitle,
+    existingReminder?.title ||
+      getCategoryMeta(existingReminder?.category || 'medicine').defaultTitle,
   );
   const [messageEn, setMessageEn] = useState(
     existingReminder?.messageEn ||
-      CATEGORY_META.medicine.buildMessageEn(initialMember?.shortName || 'Loved One'),
+      getCategoryMeta(existingReminder?.category || 'medicine').buildMessageEn(
+        initialMember?.shortName || 'Loved One',
+      ),
   );
   const [messageTa, setMessageTa] = useState(
     existingReminder?.messageTa ||
-      CATEGORY_META[existingReminder?.category || 'medicine'].buildMessageTa(
-        initialMember?.shortName || 'அன்பானவரே',
+      getCategoryMeta(existingReminder?.category || 'medicine').buildMessageByLang(
+        existingReminder?.language ||
+          (preselectedMemberId ? initialMember?.preferredLanguage : settings.defaultLanguage) ||
+          'en',
+        initialMember?.shortName || 'Loved One',
       ),
   );
   const [date, setDate] = useState(existingReminder?.date || getTodayDateStr());
@@ -71,11 +103,12 @@ export const SetReminderScreen: React.FC = () => {
   useEffect(() => {
     if (!selectedMemberId && familyMembers.length > 0) {
       const first = familyMembers[0];
+      const meta = getCategoryMeta(category);
       setSelectedMemberId(first.id);
       setPhone(first.phone);
       setLanguage(first.preferredLanguage);
-      setMessageEn(CATEGORY_META[category].buildMessageEn(first.shortName));
-      setMessageTa(CATEGORY_META[category].buildMessageTa(first.shortName));
+      setMessageEn(meta.buildMessageEn(first.shortName));
+      setMessageTa(meta.buildMessageByLang(first.preferredLanguage, first.shortName));
     }
   }, [familyMembers, selectedMemberId, category]);
 
@@ -85,30 +118,66 @@ export const SetReminderScreen: React.FC = () => {
   const handleSelectMember = (memberId: string) => {
     const member = familyMembers.find((m) => m.id === memberId);
     if (!member) return;
+    const meta = getCategoryMeta(category);
     setSelectedMemberId(member.id);
     setPhone(member.phone);
     setLanguage(member.preferredLanguage);
-    setMessageEn(CATEGORY_META[category].buildMessageEn(member.shortName));
-    setMessageTa(CATEGORY_META[category].buildMessageByLang(member.preferredLanguage, member.shortName));
+    setMessageEn(meta.buildMessageEn(member.shortName));
+    setMessageTa(meta.buildMessageByLang(member.preferredLanguage, member.shortName));
     setSavedReminder(null);
   };
 
   const handleSelectCategory = (cat: ReminderCategory) => {
     setCategory(cat);
     const shortName = selectedMember?.shortName || 'Loved One';
+    const meta = getCategoryMeta(cat);
     if (!existingReminder) {
-      setTitle(CATEGORY_META[cat].defaultTitle);
-      setMessageEn(CATEGORY_META[cat].buildMessageEn(shortName));
-      setMessageTa(CATEGORY_META[cat].buildMessageByLang(language, shortName));
+      setTitle(meta.defaultTitle);
+      setMessageEn(meta.buildMessageEn(shortName));
+      setMessageTa(meta.buildMessageByLang(language, shortName));
     }
     setSavedReminder(null);
+  };
+
+  const handleAddCustomCategory = (rawName?: string) => {
+    const clean = (rawName ?? customInput).trim();
+    if (!clean) return;
+    const existsBuiltIn = (Object.keys(CATEGORY_META) as BuiltInCategory[]).find(
+      (k) => CATEGORY_META[k].label.toLowerCase() === clean.toLowerCase(),
+    );
+    if (existsBuiltIn) {
+      handleSelectCategory(existsBuiltIn);
+      setShowCustomInput(false);
+      setCustomInput('');
+      return;
+    }
+    const existingCustom = customCategories.find((c) => c.toLowerCase() === clean.toLowerCase());
+    const targetName = existingCustom || clean;
+    if (!existingCustom) {
+      const next = [...customCategories, clean];
+      setCustomCategories(next);
+      saveCustomCategories(next);
+    }
+    handleSelectCategory(targetName);
+    setShowCustomInput(false);
+    setCustomInput('');
+  };
+
+  const handleRemoveCustomCategory = (name: string) => {
+    const next = customCategories.filter((c) => c !== name);
+    setCustomCategories(next);
+    saveCustomCategories(next);
+    if (category === name) {
+      handleSelectCategory('medicine');
+    }
   };
 
   const handleSelectLanguage = (nextLang: VoiceLanguage) => {
     setLanguage(nextLang);
     const shortName = selectedMember?.shortName || 'Loved One';
+    const meta = getCategoryMeta(category);
     if (!existingReminder && nextLang !== 'en') {
-      setMessageTa(CATEGORY_META[category].buildMessageByLang(nextLang, shortName));
+      setMessageTa(meta.buildMessageByLang(nextLang, shortName));
     }
     setSavedReminder(null);
   };
@@ -162,6 +231,7 @@ export const SetReminderScreen: React.FC = () => {
       return;
     }
 
+    const catMeta = getCategoryMeta(category);
     setSaving(true);
     setSaveError(null);
     try {
@@ -170,11 +240,10 @@ export const SetReminderScreen: React.FC = () => {
         memberId: selectedMember.id,
         memberName: selectedMember.name,
         memberPhone: phone.trim() || selectedMember.phone,
-        title: title.trim() || CATEGORY_META[category].defaultTitle,
-        messageEn:
-          messageEn.trim() || CATEGORY_META[category].buildMessageEn(selectedMember.shortName),
+        title: title.trim() || catMeta.defaultTitle,
+        messageEn: messageEn.trim() || catMeta.buildMessageEn(selectedMember.shortName),
         messageTa:
-          messageTa.trim() || CATEGORY_META[category].buildMessageTa(selectedMember.shortName),
+          messageTa.trim() || catMeta.buildMessageByLang(language, selectedMember.shortName),
         category,
         date,
         time,
@@ -401,11 +470,63 @@ export const SetReminderScreen: React.FC = () => {
                 )}
               </section>
 
-              {/* 3. Category Selection */}
+              {/* 3. Category Selection (Built-in + Custom Tasks) */}
               <section className="flex flex-col gap-gutter-sm">
-                <span className="font-label text-label-md text-light-on-surface">Category</span>
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-md text-light-on-surface">Category</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomInput((v) => !v)}
+                    className="inline-flex items-center gap-1 font-label text-label-sm text-light-primary hover:underline"
+                  >
+                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      {showCustomInput ? 'close' : 'add'}
+                    </span>
+                    <span>{showCustomInput ? 'Cancel' : 'Make Your Own'}</span>
+                  </button>
+                </div>
+
+                {showCustomInput && (
+                  <div className="rounded-lg bg-light-surface-container-lowest border border-light-primary/40 p-gutter-sm flex flex-col gap-gutter-sm">
+                    <div className="flex items-center gap-gutter-xs">
+                      <input
+                        type="text"
+                        value={customInput}
+                        onChange={(e) => setCustomInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomCategory();
+                          }
+                        }}
+                        placeholder="e.g., Eat Food, Do the Work"
+                        className="flex-1 min-h-11 px-gutter-sm rounded-md bg-light-surface border border-light-outline-variant font-body text-body-md focus:border-light-primary focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddCustomCategory()}
+                        className="min-h-11 px-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-sm"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['Eat Food', 'Do the Work', 'Take Rest', 'Doctor Visit'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => handleAddCustomCategory(preset)}
+                          className="px-2.5 py-1 rounded-full bg-light-secondary-container text-light-primary font-label text-label-sm hover:bg-light-surface-variant"
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-gutter-sm">
-                  {(Object.keys(CATEGORY_META) as ReminderCategory[]).map((catKey) => {
+                  {(Object.keys(CATEGORY_META) as BuiltInCategory[]).map((catKey) => {
                     const meta = CATEGORY_META[catKey];
                     const active = category === catKey;
                     return (
@@ -422,10 +543,60 @@ export const SetReminderScreen: React.FC = () => {
                         <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
                           {meta.icon}
                         </span>
-                        <span>{meta.label}</span>
+                        <span className="truncate">{meta.label}</span>
                       </button>
                     );
                   })}
+
+                  {customCategories.map((customName) => {
+                    const meta = getCategoryMeta(customName);
+                    const active = category === customName;
+                    return (
+                      <div
+                        key={customName}
+                        className={`min-h-[52px] pl-gutter-sm pr-1 rounded-md flex items-center justify-between gap-1 font-label text-label-md transition-colors ${
+                          active
+                            ? 'bg-light-secondary-container border-2 border-light-primary text-light-on-secondary-container'
+                            : 'bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface hover:border-light-primary/50'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCategory(customName)}
+                          className="flex items-center gap-gutter-sm min-w-0 flex-1 text-left py-2"
+                        >
+                          <span
+                            className="material-symbols-outlined text-[22px] shrink-0"
+                            aria-hidden="true"
+                          >
+                            {meta.icon}
+                          </span>
+                          <span className="truncate">{meta.label}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomCategory(customName)}
+                          aria-label={`Delete ${customName} category`}
+                          className="w-7 h-7 rounded-full flex items-center justify-center opacity-60 hover:opacity-100 shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                            close
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomInput(true)}
+                    className="min-h-[52px] px-gutter-sm rounded-md border border-dashed border-light-primary/60 bg-light-surface text-light-primary flex items-center gap-gutter-sm font-label text-label-md hover:bg-light-secondary-container/40"
+                  >
+                    <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                      add_circle
+                    </span>
+                    <span>Own Task</span>
+                  </button>
                 </div>
               </section>
 

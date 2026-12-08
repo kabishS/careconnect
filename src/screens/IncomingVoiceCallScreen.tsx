@@ -1,7 +1,7 @@
 import React from 'react';
 import { Avatar } from '../components/Avatar';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META } from '../data/categories';
+import { getCategoryMeta } from '../data/categories';
 
 export const IncomingVoiceCallScreen: React.FC = () => {
   const {
@@ -13,7 +13,7 @@ export const IncomingVoiceCallScreen: React.FC = () => {
   } = useCareConnect();
 
   const reminder = activeCallReminder || reminders[0];
-  const category = reminder ? CATEGORY_META[reminder.category] : CATEGORY_META.medicine;
+  const category = getCategoryMeta(reminder?.category || 'medicine');
   const callerName = reminder?.callerName || user.name || 'CareConnect';
   const callerAvatar = reminder?.callerAvatarUrl ?? user.avatarUrl;
   const previewText = reminder

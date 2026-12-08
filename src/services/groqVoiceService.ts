@@ -16,18 +16,28 @@ export async function isGroqServerConfigured(): Promise<boolean> {
   }
 }
 
-export async function generateCareAiReply(params: {
+export async function generateHumanSpokenMessage(params: {
   reminder: Reminder;
   callerName: string;
   language: VoiceLanguage;
-  history: VoiceTurn[];
+  history?: VoiceTurn[];
   userSaid?: string;
   isOpening?: boolean;
-}): Promise<{ reply: string; confirmedDone: boolean; shouldEndCall: boolean }> {
+}): Promise<{
+  reply: string;
+  confirmedDone: boolean;
+  needsFollowUp: boolean;
+  snoozeMinutes?: number;
+  reportSummary?: string;
+  shouldStopListening: boolean;
+}> {
   const response = await fetch('/api/ai/reply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    body: JSON.stringify({
+      ...params,
+      isOpening: params.isOpening ?? !params.userSaid,
+    }),
   });
 
   if (!response.ok) {
@@ -35,11 +45,61 @@ export async function generateCareAiReply(params: {
     throw new Error(`AI voice error (${response.status}): ${errText}`);
   }
 
-  return (await response.json()) as {
-    reply: string;
-    confirmedDone: boolean;
-    shouldEndCall: boolean;
+  const data = (await response.json()) as {
+    reply?: string;
+    confirmedDone?: boolean;
+    needsFollowUp?: boolean;
+    snoozeMinutes?: number;
+    reportSummary?: string;
+    shouldStopListening?: boolean;
   };
+  return {
+    reply: (data.reply || '').trim(),
+    confirmedDone: Boolean(data.confirmedDone),
+    needsFollowUp: Boolean(data.needsFollowUp),
+    snoozeMinutes: data.snoozeMinutes,
+    reportSummary: data.reportSummary?.trim() || undefined,
+    shouldStopListening: Boolean(data.shouldStopListening),
+  };
+}
+
+export async function transcribeAudioWithGroq(audioBlob: Blob): Promise<string> {
+  const response = await fetch('/api/ai/transcribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': audioBlob.type || 'audio/webm',
+    },
+    body: audioBlob,
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Voice transcription error (${response.status}): ${errText}`);
+  }
+
+  const data = (await response.json()) as { text?: string };
+  return (data.text || '').trim();
+}
+
+export async function fetchHumanTtsAudioUrl(
+  text: string,
+): Promise<{ url: string | null; unavailable?: boolean }> {
+  if (!text.trim()) return { url: null };
+  try {
+    const res = await fetch('/api/ai/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice: 'tara' }),
+    });
+    if (!res.ok) {
+      return { url: null, unavailable: res.status === 400 || res.status === 404 };
+    }
+    const blob = await res.blob();
+    if (blob.size === 0) return { url: null };
+    return { url: URL.createObjectURL(blob) };
+  } catch {
+    return { url: null };
+  }
 }
 
 export async function translateTextWithGroq(params: {
@@ -59,25 +119,4 @@ export async function translateTextWithGroq(params: {
   } catch {
     return params.text;
   }
-}
-
-export async function transcribeAudioWithGroq(
-  audioBlob: Blob,
-  language: VoiceLanguage,
-): Promise<string> {
-  const response = await fetch(`/api/ai/transcribe?language=${encodeURIComponent(language)}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': audioBlob.type || 'audio/webm',
-    },
-    body: audioBlob,
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Voice transcription error (${response.status}): ${errText}`);
-  }
-
-  const data = (await response.json()) as { text?: string };
-  return (data.text || '').trim();
 }

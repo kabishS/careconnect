@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { BottomNav } from '../components/BottomNav';
+import { CallReportModal } from '../components/CallReportModal';
 import { useCareConnect } from '../context/CareConnectContext';
-import { CATEGORY_META, getLanguageOption, getTodayDateStr } from '../data/categories';
+import { getCategoryMeta, getLanguageOption, getTodayDateStr } from '../data/categories';
+import { CallLogEntry } from '../types';
 import {
   formatCallDuration,
   formatTime12h,
   getGreeting,
   getNextUpcomingReminder,
+  parseCallReportSummary,
 } from '../utils/formatters';
 
 export const HomeDashboardScreen: React.FC = () => {
@@ -33,6 +36,7 @@ export const HomeDashboardScreen: React.FC = () => {
   } = useCareConnect();
 
   const firstName = user.name.split(/\s+/)[0] || 'Caregiver';
+  const [selectedReport, setSelectedReport] = useState<CallLogEntry | null>(null);
   const nextReminder = getNextUpcomingReminder(reminders);
   const nextMember = familyMembers.find((m) => m.id === nextReminder?.memberId);
   const isNextForMe = nextReminder ? isIncomingReminderForMe(nextReminder) : false;
@@ -125,17 +129,25 @@ export const HomeDashboardScreen: React.FC = () => {
           {latestCallReport && (
             <div
               role="status"
-              className="rounded-lg bg-success-container text-on-success-container border border-success/30 p-gutter-md flex flex-col gap-gutter-xs shadow-sm"
+              className={`rounded-lg border p-gutter-md flex flex-col gap-gutter-xs shadow-sm ${
+                latestCallReport.outcome === 'completed' && latestCallReport.confirmedDone
+                  ? 'bg-success-container text-on-success-container border-success/30'
+                  : 'bg-warning-container text-on-warning-container border-warning/30'
+              }`}
             >
               <div className="flex items-start justify-between gap-gutter-sm">
-                <div className="flex items-center gap-gutter-xs">
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                <button
+                  type="button"
+                  onClick={() => setSelectedReport(latestCallReport)}
+                  className="flex items-center gap-gutter-xs text-left flex-1 min-w-0"
+                >
+                  <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
                     assignment_turned_in
                   </span>
-                  <span className="font-title text-title-md">
-                    Call Report: {latestCallReport.memberName}
+                  <span className="font-title text-title-md truncate">
+                    Call Report: {latestCallReport.memberName} (Tap to view)
                   </span>
-                </div>
+                </button>
                 <button
                   type="button"
                   onClick={clearLatestCallReport}
@@ -147,10 +159,14 @@ export const HomeDashboardScreen: React.FC = () => {
                   </span>
                 </button>
               </div>
-              <p className="font-body text-body-md">
-                {latestCallReport.summary ||
+              <button
+                type="button"
+                onClick={() => setSelectedReport(latestCallReport)}
+                className="font-body text-body-md text-left"
+              >
+                {parseCallReportSummary(latestCallReport.summary).headline ||
                   `${latestCallReport.title} • ${latestCallReport.outcome} (${formatCallDuration(latestCallReport.durationSeconds)})`}
-              </p>
+              </button>
             </div>
           )}
 
@@ -302,91 +318,6 @@ export const HomeDashboardScreen: React.FC = () => {
             )}
           </section>
 
-          {/* Three Main Action Cards */}
-          <section aria-label="Quick Actions" className="flex flex-col gap-gutter-sm">
-            <h2 className="font-headline text-headline-sm text-light-on-surface">Quick Actions</h2>
-
-            <div className="grid grid-cols-1 gap-gutter-sm">
-              <button
-                type="button"
-                onClick={() => navigate('set-reminder')}
-                className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex items-center gap-gutter-md text-left hover:border-light-primary/50 hover:shadow-md active:scale-[0.99] transition-transform duration-state-change ease-state-change"
-              >
-                <div className="w-12 h-12 rounded-md bg-light-secondary-container text-light-primary flex items-center justify-center shrink-0">
-                  <span
-                    className="material-symbols-outlined text-[26px]"
-                    style={{ fontVariationSettings: "'FILL' 1" }}
-                    aria-hidden="true"
-                  >
-                    favorite
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="font-title text-title-lg text-light-on-surface">
-                    Set Reminder for Loved One
-                  </h3>
-                  <p className="font-body text-body-md text-light-on-surface-variant">
-                    Schedule a personalized voice call
-                  </p>
-                </div>
-                <span
-                  className="material-symbols-outlined text-light-on-surface-variant text-[22px]"
-                  aria-hidden="true"
-                >
-                  chevron_right
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate('reminders')}
-                className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex items-center gap-gutter-md text-left hover:border-light-primary/50 hover:shadow-md active:scale-[0.99] transition-transform duration-state-change ease-state-change"
-              >
-                <div className="w-12 h-12 rounded-md bg-light-secondary-container text-light-primary flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
-                    event_note
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="font-title text-title-lg text-light-on-surface">View Reminders</h3>
-                  <p className="font-body text-body-md text-light-on-surface-variant">
-                    Check upcoming, completed &amp; missed
-                  </p>
-                </div>
-                <span
-                  className="material-symbols-outlined text-light-on-surface-variant text-[22px]"
-                  aria-hidden="true"
-                >
-                  chevron_right
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => navigate('settings')}
-                className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex items-center gap-gutter-md text-left hover:border-light-primary/50 hover:shadow-md active:scale-[0.99] transition-transform duration-state-change ease-state-change"
-              >
-                <div className="w-12 h-12 rounded-md bg-light-secondary-container text-light-primary flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
-                    tune
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="font-title text-title-lg text-light-on-surface">Settings</h3>
-                  <p className="font-body text-body-md text-light-on-surface-variant">
-                    Voice speed, language &amp; alerts
-                  </p>
-                </div>
-                <span
-                  className="material-symbols-outlined text-light-on-surface-variant text-[22px]"
-                  aria-hidden="true"
-                >
-                  chevron_right
-                </span>
-              </button>
-            </div>
-          </section>
-
           {/* Today's Reminders List */}
           <section aria-label="Today's Reminders" className="flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between">
@@ -411,7 +342,7 @@ export const HomeDashboardScreen: React.FC = () => {
             ) : (
               <div className="flex flex-col gap-gutter-sm">
                 {todaysReminders.slice(0, 4).map((rem) => {
-                  const cat = CATEGORY_META[rem.category];
+                  const cat = getCategoryMeta(rem.category);
                   const isCompleted = rem.status === 'completed';
                   const isMissed = rem.status === 'missed';
                   const isPaused = rem.status === 'paused';
@@ -505,7 +436,7 @@ export const HomeDashboardScreen: React.FC = () => {
                 </h2>
                 <button
                   type="button"
-                  onClick={() => navigate('reminders')}
+                  onClick={() => navigate('reminders', { tab: 'reports' })}
                   className="font-label text-label-md text-light-primary hover:underline"
                 >
                   View All
@@ -514,41 +445,46 @@ export const HomeDashboardScreen: React.FC = () => {
 
               <div className="flex flex-col gap-gutter-sm">
                 {callLogs.slice(0, 3).map((log) => (
-                  <article
+                  <button
                     key={log.id}
-                    className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-xs"
+                    type="button"
+                    onClick={() => setSelectedReport(log)}
+                    className="w-full text-left rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-md flex flex-col gap-gutter-xs hover:border-light-primary/50 hover:shadow-md active:scale-[0.99] transition-transform"
                   >
-                    <div className="flex items-center justify-between gap-gutter-sm">
+                    <div className="flex items-center justify-between gap-gutter-sm w-full">
                       <span className="font-title text-title-md text-light-on-surface truncate">
                         {log.memberName} • {log.title}
                       </span>
                       <span
                         className={`px-gutter-sm py-0.5 rounded-full font-label text-label-sm shrink-0 ${
                           log.outcome === 'completed'
-                            ? 'bg-success-container text-on-success-container'
+                            ? log.confirmedDone
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-warning-container text-on-warning-container'
                             : 'bg-light-error-container text-light-on-error-container'
                         }`}
                       >
                         {log.outcome === 'completed'
                           ? log.confirmedDone
                             ? 'Confirmed ✓'
-                            : 'Completed'
+                            : 'Follow-up Needed'
                           : log.outcome === 'declined'
                             ? 'Declined'
                             : 'Missed'}
                       </span>
                     </div>
-                    <p className="font-body text-body-md text-light-on-surface-variant">
-                      {log.summary ||
+                    <p className="font-body text-body-md text-light-on-surface-variant line-clamp-2">
+                      {parseCallReportSummary(log.summary).headline ||
                         `Call ${log.outcome} • Duration ${formatCallDuration(log.durationSeconds)}`}
                     </p>
-                  </article>
+                  </button>
                 ))}
               </div>
             </section>
           )}
         </main>
 
+        <CallReportModal report={selectedReport} onClose={() => setSelectedReport(null)} />
         <BottomNav current="home" />
       </div>
     </div>

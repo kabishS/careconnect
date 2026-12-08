@@ -69,7 +69,12 @@ function getInitialScreen(hasUser: boolean, sbReady: boolean): Screen {
 
 interface CareConnectContextValue {
   screen: Screen;
-  navigate: (screen: Screen, opts?: { reminderId?: string; memberId?: string }) => void;
+  navigate: (
+    screen: Screen,
+    opts?: { reminderId?: string; memberId?: string; tab?: 'all' | 'upcoming' | 'completed' | 'missed' | 'reports' },
+  ) => void;
+  remindersTab: 'all' | 'upcoming' | 'completed' | 'missed' | 'reports';
+  setRemindersTab: (tab: 'all' | 'upcoming' | 'completed' | 'missed' | 'reports') => void;
   supabaseReady: boolean;
   dbLoading: boolean;
   dbError: string | null;
@@ -122,7 +127,7 @@ interface CareConnectContextValue {
   declineIncomingCall: () => void;
   endActiveCall: (
     durationSeconds: number,
-    report?: { confirmedDone?: boolean; summary?: string },
+    report?: { confirmedDone?: boolean; snoozeMinutes?: number; summary?: string },
   ) => void;
   missedCallNotice: string | null;
   clearMissedCallNotice: () => void;
@@ -156,6 +161,9 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [returnScreen, setReturnScreen] = useState<Screen>('home');
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
   const [preselectedMemberId, setPreselectedMemberId] = useState<string | null>(null);
+  const [remindersTab, setRemindersTab] = useState<
+    'all' | 'upcoming' | 'completed' | 'missed' | 'reports'
+  >('all');
   const [activeCallReminder, setActiveCallReminder] = useState<Reminder | null>(null);
   const [activeCallLanguage, setActiveCallLanguage] = useState<VoiceLanguage>('en');
   const [missedCallNotice, setMissedCallNotice] = useState<string | null>(null);
@@ -186,6 +194,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setFamilyMembers(ws.familyMembers);
       setReminders(ws.reminders);
       setSettings(ws.settings);
+      speechService.setPreferredVoice(ws.settings.preferredVoice);
       setCallLogs(ws.callLogs);
       setRegisteredPhones(ws.registeredPhones);
     } catch (err) {
@@ -330,7 +339,9 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
           setLatestCallReport(reportEntry);
           if (data.outcome === 'completed') {
             setCallFeedbackNotice(
-              `${data.memberName} ended the call (${formatCallDuration(data.durationSeconds || 0)})${data.confirmedDone ? ' • Confirmed Done ✓' : ''}.`,
+              `${data.memberName} ended the call (${formatCallDuration(data.durationSeconds || 0)})${
+                data.confirmedDone ? ' • Confirmed Done ✓' : ' • Needs Follow-up'
+              }.`,
             );
           } else {
             setMissedCallNotice(
@@ -357,9 +368,21 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [user.id, user.phone, supabaseReady, refreshWorkspaceForUser]);
 
   const navigate = useCallback(
-    (next: Screen, opts?: { reminderId?: string; memberId?: string }) => {
+    (
+      next: Screen,
+      opts?: {
+        reminderId?: string;
+        memberId?: string;
+        tab?: 'all' | 'upcoming' | 'completed' | 'missed' | 'reports';
+      },
+    ) => {
       setEditingReminderId(opts?.reminderId ?? null);
       setPreselectedMemberId(opts?.memberId ?? null);
+      if (opts?.tab) {
+        setRemindersTab(opts.tab);
+      } else if (next === 'reminders') {
+        setRemindersTab('all');
+      }
       if (next !== 'incoming-call' && next !== 'active-call') {
         ringtoneService.stop();
         speechService.stop();
@@ -539,6 +562,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
     async (patch: Partial<AppSettings>) => {
       const next = { ...settings, ...patch };
       setSettings(next);
+      speechService.setPreferredVoice(next.preferredVoice);
       if (user.id && supabaseReady) {
         await saveUserSettings(user.id, next);
       }
@@ -586,7 +610,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       reminder: Reminder,
       outcome: 'completed' | 'declined' | 'missed',
       durationSeconds: number,
-      report?: { confirmedDone?: boolean; summary?: string },
+      report?: { confirmedDone?: boolean; snoozeMinutes?: number; summary?: string },
     ) => {
       const completedAt = outcome === 'completed' ? new Date().toISOString() : undefined;
       const summary =
@@ -609,10 +633,22 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       };
 
       if (supabaseReady) {
-        void patchReminderRow(reminder.id, {
-          status: outcome === 'completed' ? 'completed' : 'missed',
-          completedAt: completedAt || null,
-        }).catch(() => {});
+        if (report?.snoozeMinutes) {
+          const snoozed = new Date(Date.now() + report.snoozeMinutes * 60000);
+          const sDate = `${snoozed.getFullYear()}-${String(snoozed.getMonth() + 1).padStart(2, '0')}-${String(snoozed.getDate()).padStart(2, '0')}`;
+          const sTime = `${String(snoozed.getHours()).padStart(2, '0')}:${String(snoozed.getMinutes()).padStart(2, '0')}`;
+          void patchReminderRow(reminder.id, {
+            status: 'upcoming',
+            date: sDate,
+            time: sTime,
+            lastTriggeredKey: null,
+          }).catch(() => {});
+        } else {
+          void patchReminderRow(reminder.id, {
+            status: outcome === 'completed' ? 'completed' : 'missed',
+            completedAt: completedAt || null,
+          }).catch(() => {});
+        }
 
         // Save report to the setter's (caregiver's) account so they receive the report
         const setterId = reminder.userId || user.id;
@@ -657,6 +693,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const acceptIncomingCall = useCallback(() => {
     ringtoneService.stop();
     ringtoneService.playConnectedChime();
+    speechService.unlock();
     setScreen('active-call');
   }, []);
 
@@ -674,16 +711,32 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, [activeCallReminder, recordOutcomeAndReport, returnScreen]);
 
   const endActiveCall = useCallback(
-    (durationSeconds: number, report?: { confirmedDone?: boolean; summary?: string }) => {
+    (
+      durationSeconds: number,
+      report?: { confirmedDone?: boolean; snoozeMinutes?: number; summary?: string },
+    ) => {
       ringtoneService.stop();
       speechService.stop();
       if (activeCallReminder) {
         const completedAt = new Date().toISOString();
-        setReminders((prev) =>
-          prev.map((r) =>
-            r.id === activeCallReminder.id ? { ...r, status: 'completed', completedAt } : r,
-          ),
-        );
+        if (report?.snoozeMinutes) {
+          const snoozed = new Date(Date.now() + report.snoozeMinutes * 60000);
+          const sDate = `${snoozed.getFullYear()}-${String(snoozed.getMonth() + 1).padStart(2, '0')}-${String(snoozed.getDate()).padStart(2, '0')}`;
+          const sTime = `${String(snoozed.getHours()).padStart(2, '0')}:${String(snoozed.getMinutes()).padStart(2, '0')}`;
+          setReminders((prev) =>
+            prev.map((r) =>
+              r.id === activeCallReminder.id
+                ? { ...r, status: 'upcoming', date: sDate, time: sTime, lastTriggeredKey: undefined }
+                : r,
+            ),
+          );
+        } else {
+          setReminders((prev) =>
+            prev.map((r) =>
+              r.id === activeCallReminder.id ? { ...r, status: 'completed', completedAt } : r,
+            ),
+          );
+        }
         void recordOutcomeAndReport(activeCallReminder, 'completed', durationSeconds, report);
       }
       setActiveCallReminder(null);
@@ -746,6 +799,8 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       value={{
         screen,
         navigate,
+        remindersTab,
+        setRemindersTab,
         supabaseReady,
         dbLoading,
         dbError,

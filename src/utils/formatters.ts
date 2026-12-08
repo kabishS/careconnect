@@ -102,3 +102,25 @@ export function formatCallDuration(seconds: number): string {
   const secs = seconds % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+export function parseCallReportSummary(summary?: string): {
+  headline: string;
+  transcriptLines: string[];
+} {
+  const raw = (summary || '').trim();
+  if (!raw) {
+    return { headline: '', transcriptLines: [] };
+  }
+  const parts = raw.split(/\r?\n---\r?\n/);
+  const headline = (parts[0] || '').trim();
+  const transcriptLines =
+    parts.length > 1
+      ? parts
+          .slice(1)
+          .join('\n')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
+  return { headline, transcriptLines };
+}

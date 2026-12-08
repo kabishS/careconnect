@@ -7,7 +7,9 @@ export type RingtoneId =
   | 'morning_flute'
   | 'urgent_pulse';
 
-export type ReminderCategory = 'medicine' | 'water' | 'homework' | 'daily';
+export type BuiltInCategory = 'medicine' | 'water' | 'homework' | 'daily';
+
+export type ReminderCategory = BuiltInCategory | (string & {});
 
 export type ReminderStatus = 'upcoming' | 'completed' | 'missed' | 'paused';
 
@@ -74,6 +76,7 @@ export interface AppSettings {
   speakingSpeed: 'calm' | 'normal';
   autoSpeakerphone: boolean;
   ringtone: RingtoneId;
+  preferredVoice: string;
 }
 
 export interface CallLogEntry {
