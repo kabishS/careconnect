@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CareConnect" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#004DB0</item>
+        <item name="colorPrimaryDark">#003782</item>
+        <item name="android:statusBarColor">#004DB0</item>
+    </style>
+
+    <style name="Theme.CareConnect.LockScreen" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:statusBarColor">#002B6B</item>
+        <item name="android:navigationBarColor">#002B6B</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

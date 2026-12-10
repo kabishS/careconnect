@@ -151,6 +151,7 @@ async function sendFcmNotification(serviceAccount, fcmToken, payloadObj) {
     title: String(payloadObj.title || 'Voice Reminder'),
     memberName: String(payloadObj.memberName || ''),
     callerName: String(payloadObj.callerName || 'CareConnect'),
+    callerAvatarUrl: String(payloadObj.callerAvatarUrl || ''),
     category: String(payloadObj.category || 'medicine'),
     language: String(payloadObj.language || 'en'),
     messagePreview: String(payloadObj.messagePreview || ''),
@@ -321,7 +322,11 @@ async function persistSubscriptionToSupabase(sb, entry) {
     .upsert({ ...row, fcm_token: entry.fcmToken || '' }, { onConflict: 'endpoint' });
 
   if (error && error.message.toLowerCase().includes('fcm_token')) {
-    await sb.from('push_subscriptions').upsert(row, { onConflict: 'endpoint' }).catch(() => {});
+    try {
+      await sb.from('push_subscriptions').upsert(row, { onConflict: 'endpoint' });
+    } catch {
+      // Ignore fallback upsert error
+    }
   }
 }
 
@@ -377,12 +382,18 @@ async function sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder
       ? reminder.messageEn || reminder.message_en || reminder.title
       : reminder.messageTa || reminder.message_ta || reminder.messageEn || reminder.message_en || reminder.title;
 
+  const rawAvatar = String(reminder.callerAvatarUrl || '');
+  // Keep FCM data payload well under 4KB limit; native app fetches large avatars via /api/push/reminder
+  const safeAvatar =
+    rawAvatar && (!rawAvatar.startsWith('data:') || rawAvatar.length <= 800) ? rawAvatar : '';
+
   const payloadObj = {
     type: 'CARECONNECT_INCOMING_CALL',
     reminderId: reminder.id,
     title: reminder.title || 'Voice Reminder',
     memberName: reminder.memberName || reminder.member_name || 'Family Member',
     callerName: reminder.callerName || 'CareConnect',
+    callerAvatarUrl: safeAvatar,
     category: reminder.category || 'medicine',
     language: reminder.language || 'en',
     messagePreview: String(messagePreview || '').slice(0, 140),
@@ -411,6 +422,14 @@ async function sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder
     }
 
     // 2. Standard Web Push API (uses Google FCM endpoints on Android Chrome automatically)
+    if (sub.endpoint.startsWith('android-fcm://')) {
+      if (!fcmAccount) {
+        failed += 1;
+        errors.push('FIREBASE_SERVICE_ACCOUNT_JSON not configured for native android-fcm token.');
+      }
+      continue;
+    }
+
     const pushSub = {
       endpoint: sub.endpoint,
       keys: {
@@ -526,11 +545,14 @@ async function runSchedulerTick(getConfig) {
     rem.lastTriggeredKey = scheduledKey;
     upsertLocalReminder(rem);
     if (sb) {
-      await sb
-        .from('reminders')
-        .update({ last_triggered_key: scheduledKey })
-        .eq('id', rem.id)
-        .catch(() => {});
+      try {
+        await sb
+          .from('reminders')
+          .update({ last_triggered_key: scheduledKey })
+          .eq('id', rem.id);
+      } catch {
+        // Ignore transient DB update error
+      }
     }
 
     const res = await sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, rem, {
@@ -592,12 +614,17 @@ export function createPushMiddleware(getConfig) {
         const raw = await readBodyBuffer(req);
         const body = JSON.parse(raw.toString('utf8') || '{}');
         const { phone, userId, subscription, fcmToken, timezoneOffsetMinutes } = body;
-        const endpoint = subscription?.endpoint;
-        const p256dh = subscription?.keys?.p256dh;
-        const auth = subscription?.keys?.auth;
+        const isNativeFcmOnly = Boolean(fcmToken && !subscription?.endpoint);
+        const endpoint = isNativeFcmOnly
+          ? `android-fcm://${phoneDigits(phone)}:${String(fcmToken).slice(0, 24)}`
+          : subscription?.endpoint;
+        const p256dh = isNativeFcmOnly ? 'fcm' : subscription?.keys?.p256dh;
+        const auth = isNativeFcmOnly ? 'fcm' : subscription?.keys?.auth;
 
         if (!phone || !endpoint || !p256dh || !auth) {
-          return sendJson(res, 400, { error: 'Phone and valid PushSubscription are required.' });
+          return sendJson(res, 400, {
+            error: 'Phone and valid PushSubscription or FCM token are required.',
+          });
         }
 
         const entry = {
@@ -637,7 +664,11 @@ export function createPushMiddleware(getConfig) {
           };
           upsertLocalSubscription(nextEntry);
           if (sb) {
-            await sb.from('push_subscriptions').delete().eq('endpoint', oldEndpoint).catch(() => {});
+            try {
+              await sb.from('push_subscriptions').delete().eq('endpoint', oldEndpoint);
+            } catch {
+              // Ignore cleanup error
+            }
             await persistSubscriptionToSupabase(sb, nextEntry);
           }
         }
@@ -651,7 +682,11 @@ export function createPushMiddleware(getConfig) {
         if (endpoint) {
           removeLocalSubscription(endpoint);
           if (sb) {
-            await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).catch(() => {});
+            try {
+              await sb.from('push_subscriptions').delete().eq('endpoint', endpoint);
+            } catch {
+              // Ignore delete error
+            }
           }
         }
         return sendJson(res, 200, { ok: true });
@@ -768,16 +803,15 @@ export function createPushMiddleware(getConfig) {
           saveStore();
         }
         if (sb) {
-          const { data: rem } = await sb
-            .from('reminders')
-            .select('*')
-            .eq('id', reminderId)
-            .maybeSingle();
-          await sb.from('reminders').update({ status: 'missed' }).eq('id', reminderId).catch(() => {});
-          if (rem?.user_id) {
-            await sb
-              .from('call_logs')
-              .insert({
+          try {
+            const { data: rem } = await sb
+              .from('reminders')
+              .select('*')
+              .eq('id', reminderId)
+              .maybeSingle();
+            await sb.from('reminders').update({ status: 'missed' }).eq('id', reminderId);
+            if (rem?.user_id) {
+              await sb.from('call_logs').insert({
                 user_id: rem.user_id,
                 reminder_id: rem.id,
                 title: rem.title,
@@ -787,8 +821,10 @@ export function createPushMiddleware(getConfig) {
                 duration_seconds: 0,
                 summary: `${rem.member_name} declined the call from lockscreen.`,
                 confirmed_done: false,
-              })
-              .catch(() => {});
+              });
+            }
+          } catch {
+            // Ignore transient DB error
           }
         }
         return sendJson(res, 200, { ok: true });

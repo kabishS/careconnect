@@ -1,5 +1,6 @@
 import { getLanguageOption, GROQ_FEMALE_VOICES } from '../data/categories';
 import { VoiceLanguage } from '../types';
+import { setNativeAndroidSpeakerphone } from './androidBridge';
 import { fetchHumanTtsAudioUrl } from './groqVoiceService';
 
 export interface SpeechResult {
@@ -262,6 +263,7 @@ class SpeechService {
   }
 
   async setEarpieceMode(enabled: boolean): Promise<void> {
+    setNativeAndroidSpeakerphone(!enabled);
     if (enabled) {
       if (
         !this.externalMicActive &&

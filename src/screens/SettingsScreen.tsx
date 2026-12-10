@@ -8,6 +8,12 @@ import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
 import { formatIstTimeWithSeconds } from '../utils/formatters';
 import {
+  canNativeAndroidUseFullScreenIntent,
+  isRunningInNativeAndroidApp,
+  openNativeAndroidFullScreenSettings,
+  triggerNativeAndroidFullScreenCall,
+} from '../services/androidBridge';
+import {
   fetchPushDiagnosticStatus,
   isInsecureMobileHttp,
   isIosBrowserWithoutPwaInstall,
@@ -352,6 +358,55 @@ export const SettingsScreen: React.FC = () => {
                     </div>
                   )}
 
+                  {isRunningInNativeAndroidApp() && (
+                    <div className="rounded-md bg-light-secondary-container/60 p-gutter-sm flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-label text-label-sm text-light-on-surface">
+                          Native Android Full-Screen Lock Call:{' '}
+                          {canNativeAndroidUseFullScreenIntent() ? 'Allowed' : 'Permission Required'}
+                        </span>
+                        {!canNativeAndroidUseFullScreenIntent() && (
+                          <button
+                            type="button"
+                            onClick={openNativeAndroidFullScreenSettings}
+                            className="px-2 py-1 rounded bg-light-primary text-light-on-primary font-label text-label-sm"
+                          >
+                            Grant
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sample = reminders[0] || {
+                            id: 'test-lockscreen-call',
+                            memberId: '',
+                            memberName: user.name || 'Friend',
+                            memberPhone: user.phone,
+                            callerName: user.name || 'CareConnect',
+                            callerAvatarUrl: user.avatarUrl,
+                            title: 'Test Lockscreen Reminder',
+                            messageEn: 'Please take your scheduled medicine tablet with water.',
+                            messageTa: 'Please take your scheduled medicine tablet with water.',
+                            category: 'medicine' as const,
+                            date: '2026-12-10',
+                            time: '12:00',
+                            repeat: 'once' as const,
+                            language: settings.defaultLanguage,
+                            status: 'upcoming' as const,
+                          };
+                          window.setTimeout(() => {
+                            triggerNativeAndroidFullScreenCall(sample);
+                          }, 5000);
+                          setPushStatusText('Lock your Android phone now — full-screen call screen will appear in 5s.');
+                        }}
+                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-primary text-light-on-primary font-label text-label-sm"
+                      >
+                        Test Native Full-Screen Call in 5s
+                      </button>
+                    </div>
+                  )}
+
                   {pushDiagnostics && !pushDiagnostics.supabaseTableReady && (
                     <p className="font-body text-label-sm text-warning">
                       Database table missing: run <code className="font-mono">supabase/migration_push.sql</code> in Supabase SQL Editor so phone tokens persist.
@@ -572,7 +627,7 @@ export const SettingsScreen: React.FC = () => {
               <span>Log Out</span>
             </button>
             <p className="mt-gutter-sm text-center font-mono text-label-sm text-light-on-surface-variant">
-              v.0.05
+              v.0.06
             </p>
           </section>
         </main>

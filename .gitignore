@@ -6,3 +6,9 @@ dist
 server/.vapid-keys.json
 server/.push-store.json
 versionreport.txt
+careconnect.txt
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/

@@ -16,6 +16,10 @@ import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
 import { subscribeForegroundFcmMessages } from '../lib/firebase';
 import {
+  notifyNativeAndroidUser,
+  triggerNativeAndroidFullScreenCall,
+} from '../services/androidBridge';
+import {
   enableLockscreenPush,
   fetchPushReminderById,
   syncExistingPushSubscription,
@@ -273,33 +277,38 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       if (
         typeof window !== 'undefined' &&
-        'serviceWorker' in navigator &&
-        typeof Notification !== 'undefined' &&
-        Notification.permission === 'granted' &&
         document.visibilityState === 'hidden'
       ) {
-        void navigator.serviceWorker.ready
-          .then((reg) =>
-            reg.showNotification(
-              `Incoming Call from ${reminder.callerName || 'CareConnect'}`,
-              {
-                body: `${reminder.memberName} • ${reminder.title}`,
-                icon: '/icons/icon-192.png',
-                badge: '/icons/badge-96.png',
-                tag: `careconnect-call-${reminder.id}`,
-                renotify: true,
-                requireInteraction: true,
-                silent: false,
-                vibrate: [800, 250, 800, 250, 800, 250, 1000],
-                data: { reminderId: reminder.id },
-                actions: [
-                  { action: 'answer', title: 'Answer Call' },
-                  { action: 'decline', title: 'Decline' },
-                ],
-              } as NotificationOptions,
-            ),
-          )
-          .catch(() => {});
+        const handledNatively = triggerNativeAndroidFullScreenCall(reminder);
+        if (
+          !handledNatively &&
+          'serviceWorker' in navigator &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          void navigator.serviceWorker.ready
+            .then((reg) =>
+              reg.showNotification(
+                `Incoming Call from ${reminder.callerName || 'CareConnect'}`,
+                {
+                  body: `${reminder.memberName} • ${reminder.title}`,
+                  icon: '/icons/icon-192.png',
+                  badge: '/icons/badge-96.png',
+                  tag: `careconnect-call-${reminder.id}`,
+                  renotify: true,
+                  requireInteraction: true,
+                  silent: false,
+                  vibrate: [800, 250, 800, 250, 800, 250, 1000],
+                  data: { reminderId: reminder.id },
+                  actions: [
+                    { action: 'answer', title: 'Answer Call' },
+                    { action: 'decline', title: 'Decline' },
+                  ],
+                } as NotificationOptions,
+              ),
+            )
+            .catch(() => {});
+        }
       }
     },
     [screen, settings.fullScreenCallAlerts, settings.ringtone],
@@ -911,10 +920,12 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
   }, [openPushReminder]);
 
-  // Keep lockscreen Web Push subscription synced whenever user unlocks / returns to PWA
+  // Keep lockscreen Web Push & Android native FCM synced whenever user unlocks / returns
   useEffect(() => {
     if (!user.id || !user.phone) return;
+    notifyNativeAndroidUser(user.id, user.phone, user.name);
     const syncNow = () => {
+      notifyNativeAndroidUser(user.id, user.phone, user.name);
       void syncExistingPushSubscription(user).then((ok) => setPushReady(ok));
     };
     syncNow();

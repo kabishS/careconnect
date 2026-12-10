@@ -1,0 +1,172 @@
+package com.careconnect.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.firebase.messaging.FirebaseMessaging
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        // Runtime permissions handled; WebView auto-grants audio capture when needed
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        CallNotificationManager.ensureChannel(this)
+        requestRuntimePermissions()
+        fetchFcmTokenIfAvailable()
+
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            webViewClient = WebViewClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    runOnUiThread {
+                        if (ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            request.grant(request.resources)
+                        } else {
+                            requestRuntimePermissions()
+                            request.grant(request.resources)
+                        }
+                    }
+                }
+            }
+            addJavascriptInterface(AndroidBridge(), "CareConnectAndroid")
+        }
+        setContentView(webView)
+        webView.loadUrl(buildTargetUrl(intent))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val reminderId = intent.getStringExtra(EXTRA_OPEN_REMINDER_ID) ?: ""
+        if (reminderId.isNotBlank()) {
+            webView.loadUrl(buildTargetUrl(intent))
+        }
+    }
+
+    private fun buildTargetUrl(intent: Intent?): String {
+        val reminderId = intent?.getStringExtra(EXTRA_OPEN_REMINDER_ID) ?: ""
+        val autoAccept = intent?.getBooleanExtra(EXTRA_AUTO_ACCEPT, false) == true
+        return if (reminderId.isNotBlank()) {
+            val suffix = if (autoAccept) "&autoAccept=1" else ""
+            "${CareConnectConfig.BASE_URL}/?incoming=${Uri.encode(reminderId)}$suffix"
+        } else {
+            CareConnectConfig.BASE_URL
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun fetchFcmTokenIfAvailable() {
+        try {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    CareConnectConfig.saveFcmToken(applicationContext, token)
+                }
+            }
+        } catch (_: Exception) {
+            // Firebase google-services.json not bundled yet
+        }
+    }
+
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun onUserSignedIn(userId: String, phone: String, name: String) {
+            CareConnectConfig.saveUser(applicationContext, userId, phone)
+            fetchFcmTokenIfAvailable()
+        }
+
+        @JavascriptInterface
+        fun setSpeakerphoneOn(enabled: Boolean) {
+            runOnUiThread {
+                try {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = enabled
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun showIncomingCall(payloadJson: String) {
+            try {
+                val payload = IncomingCallPayload.fromJson(payloadJson)
+                IncomingCallForegroundService.start(applicationContext, payload)
+            } catch (_: Exception) {
+            }
+        }
+
+        @JavascriptInterface
+        fun canUseFullScreenIntent(): Boolean {
+            return CallNotificationManager.canUseFullScreenIntent(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun openFullScreenIntentSettings() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runOnUiThread {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:$packageName"),
+                    )
+                    startActivity(intent)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_REMINDER_ID = "open_reminder_id"
+        const val EXTRA_AUTO_ACCEPT = "auto_accept"
+    }
+}
