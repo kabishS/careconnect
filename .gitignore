@@ -5,6 +5,7 @@ dist
 *.local
 server/.vapid-keys.json
 server/.push-store.json
+server/.auth-pins.json
 versionreport.txt
 careconnect.txt
 android/.gradle/

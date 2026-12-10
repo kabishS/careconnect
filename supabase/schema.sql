@@ -10,8 +10,11 @@ create table if not exists public.cc_users (
   name text not null,
   role text not null default 'caregiver' check (role in ('caregiver', 'receiver')),
   avatar_url text not null default '',
+  pin_hash text,
   created_at timestamptz not null default now()
 );
+
+alter table public.cc_users add column if not exists pin_hash text;
 
 -- 2. Family Members
 create table if not exists public.family_members (

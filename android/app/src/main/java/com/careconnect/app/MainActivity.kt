@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -122,6 +123,61 @@ class MainActivity : AppCompatActivity() {
         fun onUserSignedIn(userId: String, phone: String, name: String) {
             CareConnectConfig.saveUser(applicationContext, userId, phone)
             fetchFcmTokenIfAvailable()
+        }
+
+        @JavascriptInterface
+        fun syncReminders(userPhone: String, remindersJson: String) {
+            ExactAlarmScheduler.syncReminders(applicationContext, userPhone, remindersJson)
+        }
+
+        @JavascriptInterface
+        fun scheduleTestLockscreenCall(delaySeconds: Int, userName: String) {
+            ExactAlarmScheduler.scheduleOneOffTestCall(applicationContext, delaySeconds, userName)
+        }
+
+        @JavascriptInterface
+        fun canScheduleExactAlarms(): Boolean {
+            return ExactAlarmScheduler.canScheduleExactAlarms(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun openExactAlarmSettings() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runOnUiThread {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.parse("package:$packageName"),
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun isIgnoringBatteryOptimizations(): Boolean {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            return pm.isIgnoringBatteryOptimizations(packageName)
+        }
+
+        @JavascriptInterface
+        @SuppressLint("BatteryLife")
+        fun requestBatteryOptimizationExemption() {
+            runOnUiThread {
+                try {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName"),
+                        )
+                        startActivity(intent)
+                    }
+                } catch (_: Exception) {
+                }
+            }
         }
 
         @JavascriptInterface

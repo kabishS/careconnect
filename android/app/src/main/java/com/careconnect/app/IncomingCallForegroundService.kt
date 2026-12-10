@@ -1,5 +1,6 @@
 package com.careconnect.app
 
+import android.app.KeyguardManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -21,6 +23,7 @@ class IncomingCallForegroundService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
+    private var screenWakeLock: PowerManager.WakeLock? = null
     private val timeoutHandler = Handler(Looper.getMainLooper())
     private val timeoutRunnable = Runnable {
         stopRinging()
@@ -46,6 +49,8 @@ class IncomingCallForegroundService : Service() {
         }
 
         startRinging()
+        acquireScreenWakeLock()
+        tryLaunchIncomingCallUiIfLocked(payload)
         CareConnectConfig.fetchAvatarAndReminderAsync(payload.reminderId, payload.callerAvatarUrl) { bmp ->
             if (bmp != null) {
                 CallNotificationManager.showOrUpdate(this, payload, bmp)
@@ -92,8 +97,52 @@ class IncomingCallForegroundService : Service() {
         }
     }
 
+    private fun acquireScreenWakeLock() {
+        releaseScreenWakeLock()
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            screenWakeLock = pm.newWakeLock(
+                PowerManager.FULL_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "CareConnect:IncomingCallScreenWake",
+            ).apply {
+                acquire(92_000L)
+            }
+        } catch (_: Exception) {
+            screenWakeLock = null
+        }
+    }
+
+    private fun releaseScreenWakeLock() {
+        try {
+            if (screenWakeLock?.isHeld == true) {
+                screenWakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        screenWakeLock = null
+    }
+
+    private fun tryLaunchIncomingCallUiIfLocked(payload: IncomingCallPayload) {
+        try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            if (km.isKeyguardLocked) {
+                val uiIntent = payload.writeToIntent(Intent(this, IncomingCallActivity::class.java)).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                startActivity(uiIntent)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun stopRinging() {
         timeoutHandler.removeCallbacks(timeoutRunnable)
+        releaseScreenWakeLock()
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()

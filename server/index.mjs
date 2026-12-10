@@ -1,9 +1,10 @@
-import http from 'node:http';
+import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGroqMiddleware } from './groqApi.mjs';
 import { createPushMiddleware, startReminderPushScheduler } from './pushService.mjs';
+import { createAuthMiddleware } from './authApi.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -25,16 +26,6 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.webmanifest': 'application/manifest+json',
-  '.json': 'application/json',
-};
-
 const getPushConfig = () => ({
   supabaseUrl: process.env.VITE_SUPABASE_URL,
   supabaseAnonKey: process.env.VITE_SUPABASE_ANON_KEY,
@@ -44,27 +35,35 @@ const getPushConfig = () => ({
   firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
 });
 
-const groqMiddleware = createGroqMiddleware(() => process.env.GROQ_API_KEY);
-const pushMiddleware = createPushMiddleware(getPushConfig);
+const app = express();
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+app.use(createAuthMiddleware(getPushConfig));
+app.use(createGroqMiddleware(() => process.env.GROQ_API_KEY));
+app.use(createPushMiddleware(getPushConfig));
+
 startReminderPushScheduler(getPushConfig);
+
+app.use(express.static(distDir, { index: 'index.html' }));
+
+// SPA fallback for all client routes
+app.use((req, res) => {
+  const indexHtml = path.join(distDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    return res.sendFile(indexHtml);
+  }
+  return res.status(404).send('Build output not found. Run npm run build first.');
+});
+
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '0.0.0.0';
 
-const server = http.createServer((req, res) => {
-  groqMiddleware(req, res, () => {
-    pushMiddleware(req, res, () => {
-      const urlPath = (req.url || '/').split('?')[0];
-      let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath);
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(distDir, 'index.html');
-      }
-      const ext = path.extname(filePath);
-      res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream');
-      fs.createReadStream(filePath).pipe(res);
-    });
-  });
-});
-
-server.listen(port, host, () => {
-  console.log(`CareConnect server listening on http://${host}:${port}/`);
+app.listen(port, host, () => {
+  console.log(`CareConnect Express server listening on http://${host}:${port}/`);
 });
