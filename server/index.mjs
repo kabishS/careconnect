@@ -41,6 +41,7 @@ const getPushConfig = () => ({
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY,
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY,
   vapidSubject: process.env.VAPID_SUBJECT,
+  firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
 });
 
 const groqMiddleware = createGroqMiddleware(() => process.env.GROQ_API_KEY);

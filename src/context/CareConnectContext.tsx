@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS } from '../data/categories';
 import { formatCallDuration, formatTime12h, getIstClock, isReminderDueNow } from '../utils/formatters';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
+import { subscribeForegroundFcmMessages } from '../lib/firebase';
 import {
   enableLockscreenPush,
   fetchPushReminderById,
@@ -883,7 +884,16 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
-    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    let unsubscribeFcm = () => {};
+    void subscribeForegroundFcmMessages((reminderId) => {
+      void openPushReminder(reminderId, false);
+    }).then((unsub) => {
+      unsubscribeFcm = unsub;
+    });
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      unsubscribeFcm();
+    };
   }, [openPushReminder]);
 
   // Keep lockscreen Web Push subscription synced whenever user unlocks / returns to PWA

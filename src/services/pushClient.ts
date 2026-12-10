@@ -1,4 +1,16 @@
+import { getFirebaseFcmToken } from '../lib/firebase';
 import { Reminder, UserProfile } from '../types';
+
+export interface PushDiagnosticStatus {
+  supported: boolean;
+  publicKey?: string;
+  subscribed: boolean;
+  deviceCount: number;
+  fcmConfigured: boolean;
+  fcmTokensLinked: number;
+  supabaseTableReady: boolean;
+  vapidConfiguredInEnv: boolean;
+}
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -31,6 +43,23 @@ export function isIosBrowserWithoutPwaInstall(): boolean {
   return isIos && !isStandalone;
 }
 
+export function isInsecureMobileHttp(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    !window.isSecureContext &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  );
+}
+
+async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
+  const existing = await navigator.serviceWorker.getRegistration('/sw.js');
+  if (!existing) {
+    await navigator.serviceWorker.register('/sw.js');
+  }
+  return navigator.serviceWorker.ready;
+}
+
 async function getVapidPublicKey(): Promise<string | null> {
   try {
     const res = await fetch('/api/push/vapid-public-key');
@@ -45,6 +74,7 @@ async function getVapidPublicKey(): Promise<string | null> {
 async function registerSubscriptionWithServer(
   user: UserProfile,
   subscription: PushSubscription,
+  fcmToken: string | null,
 ): Promise<{ ok: boolean; deviceCount?: number; error?: string }> {
   const res = await fetch('/api/push/subscribe', {
     method: 'POST',
@@ -53,6 +83,7 @@ async function registerSubscriptionWithServer(
       userId: user.id,
       phone: user.phone,
       subscription: subscription.toJSON(),
+      ...(fcmToken ? { fcmToken } : {}),
       timezoneOffsetMinutes: new Date().getTimezoneOffset(),
     }),
   });
@@ -75,16 +106,16 @@ function keysMatch(sub: PushSubscription, vapidKey: string): boolean {
   return true;
 }
 
-export function isInsecureMobileHttp(): boolean {
-  if (typeof window === 'undefined') return false;
-  return !window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
-}
-
-async function ensureFreshSubscription(): Promise<{ sub: PushSubscription | null; error?: string }> {
-  const reg = await navigator.serviceWorker.ready;
+async function ensureFreshSubscription(): Promise<{
+  reg: ServiceWorkerRegistration | null;
+  sub: PushSubscription | null;
+  fcmToken: string | null;
+  error?: string;
+}> {
+  const reg = await ensureServiceWorkerReady();
   const vapidKey = await getVapidPublicKey();
   if (!vapidKey) {
-    return { sub: null, error: 'Push server key unavailable.' };
+    return { reg, sub: null, fcmToken: null, error: 'Push server key unavailable.' };
   }
 
   let sub = await reg.pushManager.getSubscription();
@@ -100,7 +131,8 @@ async function ensureFreshSubscription(): Promise<{ sub: PushSubscription | null
     });
   }
 
-  return { sub };
+  const fcmToken = await getFirebaseFcmToken(reg, vapidKey);
+  return { reg, sub, fcmToken };
 }
 
 export async function enableLockscreenPush(
@@ -112,7 +144,7 @@ export async function enableLockscreenPush(
   if (isInsecureMobileHttp()) {
     return {
       ok: false,
-      error: 'Lockscreen push requires HTTPS (not http:// IP). Open your deployed HTTPS CareConnect URL.',
+      error: 'Android lockscreen push requires HTTPS (not http:// IP). Open your deployed HTTPS CareConnect URL.',
     };
   }
   if (!isWebPushSupported()) {
@@ -132,28 +164,56 @@ export async function enableLockscreenPush(
   if (permission !== 'granted') {
     return {
       ok: false,
-      error: 'Notifications are blocked. Allow notifications in browser/site settings.',
+      error: 'Notifications are blocked in Android/Chrome settings. Allow notifications for CareConnect.',
     };
   }
 
-  const { sub, error } = await ensureFreshSubscription();
-  if (!sub) {
+  const { reg, sub, fcmToken, error } = await ensureFreshSubscription();
+  if (!sub || !reg) {
     return { ok: false, error: error || 'Could not subscribe device.' };
   }
 
-  return registerSubscriptionWithServer(user, sub);
+  const saved = await registerSubscriptionWithServer(user, sub, fcmToken);
+  if (saved.ok) {
+    // Dispatch an immediate Android Service Worker notification so OS registers the notification channel
+    // and clears "This app hasn't sent you any notification" immediately.
+    try {
+      await reg.showNotification('CareConnect Call Alerts Active', {
+        body: 'Incoming reminder calls will notify you even when your screen is locked.',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/badge-96.png',
+        tag: 'careconnect-setup',
+        silent: false,
+        vibrate: [200, 100, 200],
+      } as NotificationOptions);
+    } catch {
+      // Ignore if notification display fails
+    }
+  }
+  return saved;
 }
 
 export async function syncExistingPushSubscription(user: UserProfile): Promise<boolean> {
   if (!user.phone || !isWebPushSupported() || isInsecureMobileHttp()) return false;
   if (Notification.permission !== 'granted') return false;
   try {
-    const { sub } = await ensureFreshSubscription();
+    const { sub, fcmToken } = await ensureFreshSubscription();
     if (!sub) return false;
-    const res = await registerSubscriptionWithServer(user, sub);
+    const res = await registerSubscriptionWithServer(user, sub, fcmToken);
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export async function fetchPushDiagnosticStatus(phone?: string): Promise<PushDiagnosticStatus | null> {
+  try {
+    const qs = phone ? `?phone=${encodeURIComponent(phone)}` : '';
+    const res = await fetch(`/api/push/status${qs}`);
+    if (!res.ok) return null;
+    return (await res.json()) as PushDiagnosticStatus;
+  } catch {
+    return null;
   }
 }
 
@@ -178,16 +238,25 @@ export async function triggerRemoteCallPush(
   targetPhone: string,
   reminder: Reminder,
   forceNotification = false,
-): Promise<{ sent: number; reason?: string }> {
+  delaySeconds = 0,
+): Promise<{ sent: number; scheduledInSeconds?: number; reason?: string }> {
   try {
     const res = await fetch('/api/push/ring', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetPhone, reminder, forceNotification }),
+      body: JSON.stringify({ targetPhone, reminder, forceNotification, delaySeconds }),
     });
     if (!res.ok) return { sent: 0 };
-    const data = (await res.json()) as { sent?: number; reason?: string };
-    return { sent: data.sent || 0, reason: data.reason };
+    const data = (await res.json()) as {
+      sent?: number;
+      scheduledInSeconds?: number;
+      reason?: string;
+    };
+    return {
+      sent: data.sent || 0,
+      scheduledInSeconds: data.scheduledInSeconds,
+      reason: data.reason,
+    };
   } catch {
     return { sent: 0 };
   }

@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => {
     vapidPublicKey: env.VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY,
     vapidPrivateKey: env.VAPID_PRIVATE_KEY || process.env.VAPID_PRIVATE_KEY,
     vapidSubject: env.VAPID_SUBJECT || process.env.VAPID_SUBJECT,
+    firebaseServiceAccountJson:
+      env.FIREBASE_SERVICE_ACCOUNT_JSON || process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
   });
 
   const groqMiddleware = createGroqMiddleware(() => env.GROQ_API_KEY || process.env.GROQ_API_KEY);

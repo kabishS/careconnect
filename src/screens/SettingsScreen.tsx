@@ -7,9 +7,11 @@ import { CATEGORY_META, GROQ_FEMALE_VOICES, RINGTONE_OPTIONS } from '../data/cat
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
 import {
+  fetchPushDiagnosticStatus,
   isInsecureMobileHttp,
   isIosBrowserWithoutPwaInstall,
   isWebPushSupported,
+  PushDiagnosticStatus,
   triggerRemoteCallPush,
 } from '../services/pushClient';
 import { RingtoneId } from '../types';
@@ -34,6 +36,7 @@ export const SettingsScreen: React.FC = () => {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
   );
   const [pushStatusText, setPushStatusText] = useState<string | null>(null);
+  const [pushDiagnostics, setPushDiagnostics] = useState<PushDiagnosticStatus | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
   const [groqTermsUrl, setGroqTermsUrl] = useState<string | null>(null);
@@ -67,22 +70,38 @@ export const SettingsScreen: React.FC = () => {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
+  useEffect(() => {
+    if (!user.phone) return;
+    void fetchPushDiagnosticStatus(user.phone).then((d) => {
+      if (d) setPushDiagnostics(d);
+    });
+  }, [user.phone, pushReady]);
+
   const handleRequestNotifications = async () => {
     setPushStatusText('Activating lockscreen push alerts...');
     const res = await enableLockscreenNotifications();
     if (typeof Notification !== 'undefined') {
       setNotifPermission(Notification.permission);
     }
+    const diag = await fetchPushDiagnosticStatus(user.phone);
+    if (diag) setPushDiagnostics(diag);
+
     if (res.ok) {
-      setPushStatusText('Lockscreen & background call alerts active on this device.');
+      setPushStatusText(
+        'Lockscreen alerts enabled! You should see a confirmation notification on your phone now.',
+      );
     } else {
       setPushStatusText(res.error || 'Could not enable push alerts.');
     }
   };
 
-  const handleTestLockscreenPush = async () => {
+  const handleTestLockscreenPush = async (delaySeconds = 0) => {
     if (!user.phone) return;
-    setPushStatusText('Sending test lockscreen notification...');
+    setPushStatusText(
+      delaySeconds > 0
+        ? `Scheduled in ${delaySeconds}s — lock your mobile screen now to test!`
+        : 'Sending test lockscreen notification...',
+    );
     const sample = reminders[0] || {
       id: 'test-lockscreen-call',
       memberName: user.name || 'Friend',
@@ -92,18 +111,24 @@ export const SettingsScreen: React.FC = () => {
       messageEn: 'Tap Answer Call to test your CareConnect voice call.',
       messageTa: 'Tap Answer Call to test your CareConnect voice call.',
       category: 'medicine' as const,
-      date: '2026-12-08',
+      date: '2026-12-10',
       time: '12:00',
       repeat: 'once' as const,
       language: settings.defaultLanguage,
       status: 'upcoming' as const,
     };
-    const res = await triggerRemoteCallPush(user.phone, sample, true);
-    setPushStatusText(
-      res.sent > 0
-        ? 'Test notification sent! Lock your screen or check your notification tray.'
-        : 'Enable lockscreen alerts above first, then test again.',
-    );
+    const res = await triggerRemoteCallPush(user.phone, sample, true, delaySeconds);
+    if (delaySeconds > 0 && res.scheduledInSeconds) {
+      setPushStatusText(
+        `Ring queued for ${res.scheduledInSeconds}s (${res.sent === 0 && res.reason === 'no_push_subscription' ? 'not registered' : 'lock your phone now'}).`,
+      );
+    } else {
+      setPushStatusText(
+        res.sent > 0
+          ? 'Test notification sent! Check your lockscreen or notification shade.'
+          : 'No registered phone token found. Tap Enable above first.',
+      );
+    }
   };
 
   const handleInstallPwa = async () => {
@@ -263,21 +288,23 @@ export const SettingsScreen: React.FC = () => {
 
               {(notifPermission !== 'unsupported' || isIosBrowserWithoutPwaInstall()) && (
                 <div className="p-gutter-md flex flex-col gap-gutter-sm">
-                  <div className="flex items-center justify-between gap-gutter-md">
+                  <div className="flex items-start justify-between gap-gutter-md">
                     <div className="flex flex-col gap-gutter-xs">
                       <span className="font-title text-title-md text-light-on-surface">
-                        Lockscreen &amp; Background Alerts (PWA)
+                        Lockscreen &amp; Background Alerts (Android PWA)
                       </span>
                       <span className="font-body text-body-md text-light-on-surface-variant">
                         {pushReady
-                          ? 'Active — rings when screen is locked or app is closed'
+                          ? `Active (${pushDiagnostics?.deviceCount || 1} device${(pushDiagnostics?.deviceCount || 1) > 1 ? 's' : ''}${pushDiagnostics?.fcmTokensLinked ? ' • FCM + Web Push' : ' • Web Push'})`
                           : isInsecureMobileHttp()
-                            ? 'Open HTTPS link (not http:// IP) so mobile allows lockscreen alerts'
+                            ? 'Open HTTPS link (not http:// IP) so Android allows lockscreen push'
                             : isIosBrowserWithoutPwaInstall()
                               ? 'iPhone: Add to Home Screen first to enable lockscreen alerts'
-                              : notifPermission === 'granted'
-                                ? 'Notifications allowed — tap Enable to register this phone'
-                                : `Permission: ${notifPermission}`}
+                              : notifPermission === 'denied'
+                                ? 'Blocked in Chrome/Android settings — open site Permissions → Notifications → Allow'
+                                : notifPermission === 'granted'
+                                  ? 'Notifications allowed — tap Enable to register this Android phone'
+                                  : `Permission: ${notifPermission}`}
                       </span>
                     </div>
                     {isWebPushSupported() && !pushReady && (
@@ -289,16 +316,33 @@ export const SettingsScreen: React.FC = () => {
                         Enable
                       </button>
                     )}
-                    {pushReady && (
+                  </div>
+
+                  {pushReady && (
+                    <div className="flex items-center gap-gutter-sm flex-wrap">
                       <button
                         type="button"
-                        onClick={() => void handleTestLockscreenPush()}
-                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm shrink-0"
+                        onClick={() => void handleTestLockscreenPush(0)}
+                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-secondary-container text-light-primary font-label text-label-sm"
                       >
-                        Test Alert
+                        Test Alert Now
                       </button>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestLockscreenPush(5)}
+                        className="min-h-10 px-gutter-md rounded-DEFAULT bg-light-primary text-light-on-primary font-label text-label-sm"
+                      >
+                        Test in 5s (Lock Screen)
+                      </button>
+                    </div>
+                  )}
+
+                  {pushDiagnostics && !pushDiagnostics.supabaseTableReady && (
+                    <p className="font-body text-label-sm text-warning">
+                      Database table missing: run <code className="font-mono">supabase/migration_push.sql</code> in Supabase SQL Editor so phone tokens persist.
+                    </p>
+                  )}
+
                   {pushStatusText && (
                     <p className="font-body text-label-sm text-light-primary">{pushStatusText}</p>
                   )}
@@ -513,7 +557,7 @@ export const SettingsScreen: React.FC = () => {
               <span>Log Out</span>
             </button>
             <p className="mt-gutter-sm text-center font-mono text-label-sm text-light-on-surface-variant">
-              v.0.03
+              v.0.04
             </p>
           </section>
         </main>

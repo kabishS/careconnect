@@ -1,5 +1,14 @@
-const CACHE_NAME = 'careconnect-pwa-v3';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-maskable.svg'];
+const CACHE_NAME = 'careconnect-pwa-v4';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/badge-96.png',
+  '/icons/icon.svg',
+  '/icons/icon-maskable.svg',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -68,18 +77,22 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let data = {};
+  let raw = {};
   try {
-    data = event.data ? event.data.json() : {};
+    raw = event.data ? event.data.json() : {};
   } catch {
-    data = { title: 'CareConnect Voice Reminder', messagePreview: event.data?.text() || '' };
+    raw = { title: 'CareConnect Voice Reminder', messagePreview: event.data?.text() || '' };
   }
 
+  // Support both Web Push JSON payloads and Firebase FCM data/notification envelopes
+  const data = raw.data && typeof raw.data === 'object' ? { ...raw, ...raw.data } : raw;
   const reminderId = String(data.reminderId || '');
   const callerName = String(data.callerName || 'CareConnect');
-  const title = String(data.title || 'Voice Reminder');
+  const title = String(data.title || raw.notification?.title || 'Voice Reminder');
   const memberName = String(data.memberName || '');
-  const preview = String(data.messagePreview || 'Tap to answer your CareConnect voice call.');
+  const preview = String(
+    data.messagePreview || raw.notification?.body || 'Tap to answer your CareConnect voice call.',
+  );
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
@@ -100,13 +113,13 @@ self.addEventListener('push', (event) => {
 
       return self.registration.showNotification(notifTitle, {
         body: notifBody,
-        icon: '/icons/icon.svg',
-        badge: '/icons/icon.svg',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/badge-96.png',
         tag: reminderId ? `careconnect-call-${reminderId}` : 'careconnect-call',
         renotify: true,
         requireInteraction: true,
         silent: false,
-        vibrate: [600, 200, 600, 200, 600, 200, 800],
+        vibrate: [700, 250, 700, 250, 700, 250, 900],
         data: {
           reminderId,
         },
@@ -116,6 +129,45 @@ self.addEventListener('push', (event) => {
         ],
       });
     }),
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        let appKey = event.oldSubscription?.options?.applicationServerKey;
+        if (!appKey) {
+          const res = await fetch('/api/push/vapid-public-key');
+          if (res.ok) {
+            const { publicKey } = await res.json();
+            if (publicKey) {
+              const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
+              const base64 = (publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+              const raw = self.atob(base64);
+              const arr = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i += 1) arr[i] = raw.charCodeAt(i);
+              appKey = arr.buffer;
+            }
+          }
+        }
+        if (!appKey) return;
+        const newSub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appKey,
+        });
+        await fetch('/api/push/resubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            oldEndpoint: event.oldSubscription?.endpoint || '',
+            subscription: newSub.toJSON(),
+          }),
+        });
+      } catch {
+        // Ignore silent token refresh failure
+      }
+    })(),
   );
 });
 

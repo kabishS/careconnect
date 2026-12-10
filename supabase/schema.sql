@@ -82,7 +82,7 @@ create table if not exists public.call_logs (
 
 create index if not exists idx_call_logs_user_id on public.call_logs(user_id);
 
--- 6. PWA Web Push Subscriptions (for lockscreen / background call alerts)
+-- 6. PWA Web Push & Firebase FCM Subscriptions (for lockscreen / background call alerts)
 create table if not exists public.push_subscriptions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references public.cc_users(id) on delete cascade,
@@ -90,6 +90,7 @@ create table if not exists public.push_subscriptions (
   endpoint text unique not null,
   p256dh text not null,
   auth text not null,
+  fcm_token text not null default '',
   timezone_offset_minutes integer not null default -330,
   user_agent text not null default '',
   updated_at timestamptz not null default now()
