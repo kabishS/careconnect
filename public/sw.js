@@ -1,4 +1,4 @@
-const CACHE_NAME = 'careconnect-pwa-v4';
+const CACHE_NAME = 'careconnect-pwa-v5';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -119,7 +119,7 @@ self.addEventListener('push', (event) => {
         renotify: true,
         requireInteraction: true,
         silent: false,
-        vibrate: [700, 250, 700, 250, 700, 250, 900],
+        vibrate: [800, 250, 800, 250, 800, 250, 1000],
         data: {
           reminderId,
         },

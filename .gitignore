@@ -5,3 +5,4 @@ dist
 *.local
 server/.vapid-keys.json
 server/.push-store.json
+versionreport.txt

@@ -365,7 +365,9 @@ async function listSubscriptionsForPhone(sb, targetPhone) {
     }
   }
 
-  return Array.from(byEndpoint.values());
+  return Array.from(byEndpoint.values()).sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')),
+  );
 }
 
 async function sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder, opts = {}) {
@@ -426,7 +428,7 @@ async function sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder
       failed += 1;
       const statusCode = err?.statusCode;
       errors.push(err?.message || `HTTP ${statusCode || 'error'}`);
-      if (statusCode === 404 || statusCode === 410) {
+      if (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410) {
         removeLocalSubscription(sub.endpoint);
         if (sb) {
           void sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
@@ -819,9 +821,9 @@ export function startReminderPushScheduler(getConfig) {
 
   setTimeout(() => {
     void tick();
-  }, 2000);
+  }, 1500);
 
   globalThis.__careconnectPushScheduler = setInterval(() => {
     void tick();
-  }, 15000);
+  }, 5000);
 }

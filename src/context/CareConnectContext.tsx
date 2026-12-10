@@ -272,22 +272,34 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setScreen('incoming-call');
 
       if (
+        typeof window !== 'undefined' &&
+        'serviceWorker' in navigator &&
         typeof Notification !== 'undefined' &&
         Notification.permission === 'granted' &&
         document.visibilityState === 'hidden'
       ) {
-        try {
-          new Notification(
-            `CareConnect Call from ${reminder.callerName || 'Family'}: ${reminder.title}`,
-            {
-              body: `Voice reminder (${reminder.language})`,
-              icon: '/icons/icon.svg',
-              tag: reminder.id,
-            },
-          );
-        } catch {
-          // Ignore notification failure
-        }
+        void navigator.serviceWorker.ready
+          .then((reg) =>
+            reg.showNotification(
+              `Incoming Call from ${reminder.callerName || 'CareConnect'}`,
+              {
+                body: `${reminder.memberName} • ${reminder.title}`,
+                icon: '/icons/icon-192.png',
+                badge: '/icons/badge-96.png',
+                tag: `careconnect-call-${reminder.id}`,
+                renotify: true,
+                requireInteraction: true,
+                silent: false,
+                vibrate: [800, 250, 800, 250, 800, 250, 1000],
+                data: { reminderId: reminder.id },
+                actions: [
+                  { action: 'answer', title: 'Answer Call' },
+                  { action: 'decline', title: 'Decline' },
+                ],
+              } as NotificationOptions,
+            ),
+          )
+          .catch(() => {});
       }
     },
     [screen, settings.fullScreenCallAlerts, settings.ringtone],
@@ -815,7 +827,10 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       setReminders((prev) =>
         prev.map((r) => (r.id === due.id ? { ...r, lastTriggeredKey: key } : r)),
       );
-      if (supabaseReady) {
+      if (document.visibilityState === 'hidden') {
+        // Phone screen is off / app backgrounded: ask backend Web Push + FCM to wake the lockscreen
+        void triggerRemoteCallPush(user.phone, due, true);
+      } else if (supabaseReady) {
         void patchReminderRow(due.id, { lastTriggeredKey: key }).catch(() => {});
       }
       triggerIncomingCall({ ...due, lastTriggeredKey: key });
@@ -825,7 +840,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return () => window.clearInterval(interval);
   }, [reminders, screen, supabaseReady, triggerIncomingCall, user.phone]);
 
-  // Auto-mark unanswered incoming calls as missed after 45 seconds
+  // Auto-mark unanswered incoming calls as missed after 90 seconds
   useEffect(() => {
     if (screen !== 'incoming-call' || !activeCallReminder) return;
     const timeout = window.setTimeout(() => {
@@ -836,7 +851,7 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       void recordOutcomeAndReport(activeCallReminder, 'missed', 0);
       setActiveCallReminder(null);
       setScreen(returnScreen);
-    }, 45000);
+    }, 90000);
 
     return () => window.clearTimeout(timeout);
   }, [activeCallReminder, recordOutcomeAndReport, returnScreen, screen]);

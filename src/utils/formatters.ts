@@ -48,6 +48,17 @@ export function formatIstTimestamp(isoOrDate: string | Date, includeDate = false
   return `${formatted.toUpperCase()} IST`;
 }
 
+export function formatIstTimeWithSeconds(date = new Date()): string {
+  const formatted = date.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+  return `${formatted.toUpperCase()} IST`;
+}
+
 export function getGreeting(): string {
   const { hours: hour } = getIstClock();
   if (hour < 12) return 'Good Morning';

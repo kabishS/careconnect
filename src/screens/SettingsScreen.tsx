@@ -6,6 +6,7 @@ import { useCareConnect } from '../context/CareConnectContext';
 import { CATEGORY_META, GROQ_FEMALE_VOICES, RINGTONE_OPTIONS } from '../data/categories';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
+import { formatIstTimeWithSeconds } from '../utils/formatters';
 import {
   fetchPushDiagnosticStatus,
   isInsecureMobileHttp,
@@ -41,10 +42,18 @@ export const SettingsScreen: React.FC = () => {
   const [voiceTestStatus, setVoiceTestStatus] = useState<string | null>(null);
   const [groqTermsUrl, setGroqTermsUrl] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [istClockText, setIstClockText] = useState(() => formatIstTimeWithSeconds());
   const [previewingRingtone, setPreviewingRingtone] = useState<RingtoneId | null>(null);
   const [femaleVoices, setFemaleVoices] = useState<SpeechSynthesisVoice[]>(() =>
     speechService.getFemaleVoices(),
   );
+
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      setIstClockText(formatIstTimeWithSeconds());
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, []);
 
   useEffect(() => {
     const syncVoices = () => setFemaleVoices(speechService.getFemaleVoices());
@@ -152,8 +161,14 @@ export const SettingsScreen: React.FC = () => {
     <div className="min-h-screen bg-light-surface text-light-on-surface font-body">
       <div className="min-h-screen w-full max-w-[390px] mx-auto flex flex-col pb-24">
         {/* Header */}
-        <header className="px-page-margin pt-gutter-lg pb-gutter-md">
+        <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-sm">
           <h1 className="font-headline text-headline-lg-mobile text-light-on-surface">Settings</h1>
+          <span
+            className="px-gutter-sm py-1 rounded-full bg-light-secondary-container text-light-primary font-mono text-label-sm tabular-nums shrink-0"
+            aria-label="Current Indian Standard Time"
+          >
+            {istClockText}
+          </span>
         </header>
 
         <main className="px-page-margin flex flex-col gap-gutter-lg">
@@ -557,7 +572,7 @@ export const SettingsScreen: React.FC = () => {
               <span>Log Out</span>
             </button>
             <p className="mt-gutter-sm text-center font-mono text-label-sm text-light-on-surface-variant">
-              v.0.04
+              v.0.05
             </p>
           </section>
         </main>
