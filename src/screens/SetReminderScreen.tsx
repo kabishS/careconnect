@@ -12,6 +12,7 @@ import {
 } from '../data/categories';
 import { translateTextWithGroq } from '../services/groqVoiceService';
 import { speechService } from '../services/speechService';
+import { getIstClock } from '../utils/formatters';
 import {
   BuiltInCategory,
   Reminder,
@@ -197,14 +198,9 @@ export const SetReminderScreen: React.FC = () => {
   };
 
   const handleSetOneMinuteFromNow = () => {
-    const d = new Date(Date.now() + 60 * 1000);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    setDate(`${y}-${m}-${day}`);
-    setTime(`${hh}:${mm}`);
+    const nextIst = getIstClock(new Date(Date.now() + 60 * 1000));
+    setDate(nextIst.dateStr);
+    setTime(nextIst.hhmm);
     setRepeat('once');
   };
 
@@ -615,7 +611,9 @@ export const SetReminderScreen: React.FC = () => {
                   </label>
                   <label className="flex flex-col gap-gutter-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-label text-label-md text-light-on-surface">Time</span>
+                      <span className="font-label text-label-md text-light-on-surface">
+                        Time (IST)
+                      </span>
                       <button
                         type="button"
                         onClick={handleSetOneMinuteFromNow}

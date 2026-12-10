@@ -13,19 +13,19 @@ const LANGUAGE_INSTRUCTIONS = {
   },
   ta: {
     name: 'Tanglish (Tamil written in easy-to-pronounce English words)',
-    rule: 'Write STRICTLY in simple, clear Tanglish using short, easy-to-pronounce words written ONLY in English letters (e.g. "Vanakkam Vimala, Kabish ungalukku tablet edukka sonnanga. Oru glass thanniyoda tablet eduthu konga."). Break long compound words with spaces so voice synthesis pronounces them naturally. NEVER use Tamil Unicode script.',
+    rule: 'Write STRICTLY in simple, clear conversational Tanglish using short, easy-to-pronounce words written ONLY in English letters (format example: "Romba nalla vishayam Mama, ippo oru glass thanni kudichikkonga."). Break long compound words with spaces so voice synthesis pronounces them naturally. NEVER use Tamil Unicode script.',
   },
   hi: {
     name: 'Hinglish (Hindi written in English letters)',
-    rule: 'Write STRICTLY in Hinglish (natural spoken Hindi mixed with simple English words, written ONLY in English/Roman letters like "Namaste Vimala, Kabish ne aapko tablet lene ke liye yaad dilaya hai. Ek glass paani ke saath le lijiye."). NEVER use Devanagari/Hindi script.',
+    rule: 'Write STRICTLY in natural spoken Hinglish mixed with simple English words, written ONLY in English/Roman letters. NEVER use Devanagari/Hindi script.',
   },
   te: {
     name: 'Tenglish (Telugu written in English letters)',
-    rule: 'Write STRICTLY in Tenglish (natural spoken Telugu mixed with simple English words, written ONLY in English/Roman letters like "Namaskaram Vimala, Kabish meeku tablet vesukovadaniki reminder pampincharu. Oka glass neellatho vesukondi."). NEVER use Telugu script.',
+    rule: 'Write STRICTLY in natural spoken Tenglish mixed with simple English words, written ONLY in English/Roman letters. NEVER use Telugu script.',
   },
   ml: {
     name: 'Manglish (Malayalam written in English letters)',
-    rule: 'Write STRICTLY in Manglish (natural spoken Malayalam mixed with simple English words, written ONLY in English/Roman letters like "Namaskaram Vimala, Kabish ningalkku tablet kazhikkan reminder ayachittundu. Oru glass vellathodu koodi kazhikkoo."). NEVER use Malayalam script.',
+    rule: 'Write STRICTLY in natural spoken Manglish mixed with simple English words, written ONLY in English/Roman letters. NEVER use Malayalam script.',
   },
 };
 
@@ -94,26 +94,36 @@ export function createGroqMiddleware(getApiKey) {
           `Sound like a real, affectionate human family member talking naturally on a phone call—never robotic templates, never markdown, emojis, bullet points, or quotation marks.`,
           isOpening
             ? `Deliver a short, warm 2-sentence spoken phone message greeting ${receiverName} by name, mentioning ${callerName} sent this reminder, and gently reminding them what to do right now.`
-            : `The receiver (${receiverName}) just replied to you. Check the conversation history! NEVER repeat the reminder instruction again if you already delivered it or if they already thanked you or confirmed. If they say they finished or will do it now, reply with a short warm 1-sentence closing goodbye. If they explain a difficulty, delay, or need extra time (e.g. "the work is hard so I need extra hours", "not able now", "remind later"), reassure them kindly in 1 short sentence and tell them you will inform ${callerName}.`,
+            : `You are in an active, natural two-way phone call with ${receiverName}. Carefully read the conversation history and respond directly to what ${receiverName} just said in 1 to 2 warm, natural sentences (acknowledge their exact answer rather than repeating earlier messages). NEVER repeat the reminder greeting or tell them again to take something they just said they already took. Track details across turns: for example, if they say they took their medicine (or "Naan tablet eduthutten"), congratulate them warmly and gently remind them to drink a full glass of water too; if they say "Okay, I'll take it", encourage them warmly; if they say "I'll take it later" or explain they need more time, respond kindly and politely ask when they plan to do it or reassure them you will inform ${callerName}. Only give a closing goodbye if they explicitly say bye or ask to hang up.`,
           `Respond strictly as a JSON object with keys:`,
-          `- "reply": string (your short spoken response in ${langCfg.name})`,
-          `- "confirmedDone": boolean (true ONLY if ${receiverName} confirmed they completed or are doing the task right now; false if they asked for extra time, could not do it, or need a follow-up)`,
+          `- "reply": string (natural, warm 1-2 sentence spoken response in ${langCfg.name})`,
+          `- "confirmedDone": boolean (true ONLY if ${receiverName} confirmed they completed or are actively doing the task; false if delayed, unable now, asking questions, or undecided)`,
           `- "needsFollowUp": boolean (true if ${receiverName} needs extra time, cannot do it now, needs help/refill, or asked to remind later)`,
           `- "snoozeMinutes": number or null (minutes if they asked to be reminded later, e.g. 15 or 60, else null)`,
-          `- "reportSummary": string (a clear 1-sentence English report for ${callerName} summarizing ${receiverName}'s status, e.g. "${receiverName} needs extra hours because the work is hard." or "${receiverName} confirmed taking the tablet.")`,
+          `- "shouldEndCall": boolean (true ONLY if ${receiverName} explicitly says goodbye / wants to hang up; false for ongoing conversation turns)`,
+          `- "reportSummary": string (a clear 1-sentence English report for ${callerName} summarizing ${receiverName}'s latest status, e.g. "${receiverName} needs extra hours because the work is hard." or "${receiverName} confirmed taking the tablet.")`,
         ].join(' ');
+
+        const trimmedHistory = Array.isArray(history) ? history.slice(-10) : [];
+        const lastTurn = trimmedHistory[trimmedHistory.length - 1];
+        const cleanUserSaid = String(userSaid || '').trim();
+        const historyAlreadyHasLatest =
+          !isOpening &&
+          cleanUserSaid &&
+          lastTurn?.role === 'user' &&
+          String(lastTurn.text || '').trim().toLowerCase() === cleanUserSaid.toLowerCase();
 
         const messages = [
           { role: 'system', content: systemPrompt },
-          ...(Array.isArray(history) ? history.slice(-6) : []).map((t) => ({
+          ...trimmedHistory.map((t) => ({
             role: t.role === 'user' ? 'user' : 'assistant',
             content: String(t.text || ''),
           })),
         ];
 
-        if (!isOpening && String(userSaid).trim()) {
-          messages.push({ role: 'user', content: String(userSaid).trim() });
-        } else {
+        if (!isOpening && cleanUserSaid && !historyAlreadyHasLatest) {
+          messages.push({ role: 'user', content: cleanUserSaid });
+        } else if (isOpening) {
           messages.push({
             role: 'user',
             content:
@@ -132,8 +142,8 @@ export function createGroqMiddleware(getApiKey) {
             reasoning_effort: 'low',
             response_format: { type: 'json_object' },
             messages,
-            max_tokens: 320,
-            temperature: 0.5,
+            max_tokens: 200,
+            temperature: 0.45,
           }),
         });
 
@@ -170,14 +180,16 @@ export function createGroqMiddleware(getApiKey) {
             ));
 
         const confirmedDone =
-          !isOpening && !needsFollowUp && (Boolean(parsed.confirmedDone) || !needsFollowUp);
+          !isOpening && !needsFollowUp && Boolean(parsed.confirmedDone);
 
         const reportSummary = !isOpening
           ? cleanSpokenText(parsed.reportSummary || '') ||
             `${receiverName}: ${cleanSpokenText(userSaid)}`
           : '';
 
-        const shouldStopListening = !isOpening && (confirmedDone || needsFollowUp);
+        // Keep continuous two-way voice conversation active until the receiver explicitly ends the call
+        const explicitGoodbye = /\b(bye|goodbye|hang up|end call|cut the call)\b/i.test(lowerUser);
+        const shouldStopListening = !isOpening && Boolean(parsed.shouldEndCall) && explicitGoodbye;
 
         return sendJson(res, 200, {
           reply,
@@ -191,13 +203,31 @@ export function createGroqMiddleware(getApiKey) {
 
       if (urlPath === '/api/ai/transcribe' && req.method === 'POST') {
         const raw = await readBodyBuffer(req);
-        const contentType = req.headers['content-type'] || 'audio/webm';
+        const contentType = String(req.headers['content-type'] || 'audio/webm');
+        const queryIdx = (req.url || '').indexOf('?');
+        const params = new URLSearchParams(queryIdx >= 0 ? (req.url || '').slice(queryIdx + 1) : '');
+        const lang = (params.get('lang') || '').trim().toLowerCase();
+
+        const ext = contentType.includes('mp4') || contentType.includes('m4a')
+          ? 'mp4'
+          : contentType.includes('ogg')
+            ? 'ogg'
+            : contentType.includes('wav')
+              ? 'wav'
+              : 'webm';
 
         const formData = new FormData();
         const blob = new Blob([raw], { type: contentType });
-        formData.append('file', blob, 'voice.webm');
+        formData.append('file', blob, `voice.${ext}`);
         formData.append('model', GROQ_WHISPER_MODEL);
-        formData.append('language', 'en');
+        formData.append('response_format', 'verbose_json');
+        formData.append(
+          'prompt',
+          'CareConnect phone call voice reply about medicine, water, daily care in English, Tamil, Tanglish, Hindi, Hinglish, Telugu, or Malayalam.',
+        );
+        if (lang === 'en') {
+          formData.append('language', 'en');
+        }
 
         const groqRes = await fetch(GROQ_AUDIO_URL, {
           method: 'POST',
@@ -210,7 +240,16 @@ export function createGroqMiddleware(getApiKey) {
           return sendJson(res, groqRes.status, { error: errText });
         }
         const data = await groqRes.json();
-        return sendJson(res, 200, { text: String(data?.text || '').trim() });
+        const segments = Array.isArray(data?.segments) ? data.segments : [];
+        const speechSegments =
+          segments.length > 0
+            ? segments.filter((seg) => (typeof seg.no_speech_prob === 'number' ? seg.no_speech_prob < 0.72 : true))
+            : [];
+        const rawText =
+          segments.length > 0
+            ? speechSegments.map((s) => String(s.text || '')).join(' ').trim()
+            : String(data?.text || '').trim();
+        return sendJson(res, 200, { text: rawText });
       }
 
       if (urlPath === '/api/ai/tts' && req.method === 'POST') {

@@ -513,7 +513,7 @@ export const SettingsScreen: React.FC = () => {
               <span>Log Out</span>
             </button>
             <p className="mt-gutter-sm text-center font-mono text-label-sm text-light-on-surface-variant">
-              v.0.02
+              v.0.03
             </p>
           </section>
         </main>

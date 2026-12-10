@@ -87,8 +87,10 @@ class SpeechService {
   private activeObjectUrl: string | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private communicationStream: MediaStream | null = null;
+  private externalMicActive = false;
   private keepAliveTimer: number | null = null;
   private speakTimer: number | null = null;
+  private watchdogTimer: number | null = null;
   private currentPlaybackToken = 0;
   private orpheusDisabled = false;
   private preferredVoiceName = 'auto-female';
@@ -252,9 +254,17 @@ class SpeechService {
     }
   }
 
+  setExternalMicActive(active: boolean): void {
+    this.externalMicActive = active;
+    if (active) {
+      this.releaseCommunicationStream();
+    }
+  }
+
   async setEarpieceMode(enabled: boolean): Promise<void> {
     if (enabled) {
       if (
+        !this.externalMicActive &&
         !this.communicationStream &&
         typeof navigator !== 'undefined' &&
         navigator.mediaDevices?.getUserMedia
@@ -274,11 +284,13 @@ class SpeechService {
         }
       }
       if (this.activeAudio) {
-        this.activeAudio.volume = 0.65;
+        this.activeAudio.volume = 0.72;
         await this.tryRouteOutput(this.activeAudio, true);
       }
     } else {
-      this.releaseCommunicationStream();
+      if (!this.externalMicActive) {
+        this.releaseCommunicationStream();
+      }
       if (this.activeAudio) {
         this.activeAudio.volume = 1.0;
         await this.tryRouteOutput(this.activeAudio, false);
@@ -315,12 +327,24 @@ class SpeechService {
   }
 
   unlock(): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof window === 'undefined') return;
     try {
-      this.loadVoices();
-      window.speechSynthesis.resume?.();
+      // Unlock HTMLAudio playback during user Accept Call gesture for iOS/Android async TTS playback
+      const silentAudio = new Audio(
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA',
+      );
+      silentAudio.volume = 0.01;
+      void silentAudio.play().catch(() => undefined);
     } catch {
-      // Ignore unlock errors
+      // Ignore
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        this.loadVoices();
+        window.speechSynthesis.resume?.();
+      } catch {
+        // Ignore unlock errors
+      }
     }
   }
 
@@ -331,9 +355,17 @@ class SpeechService {
     }
   }
 
+  private clearWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      window.clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
   stop(): void {
     this.currentPlaybackToken += 1;
     this.clearKeepAlive();
+    this.clearWatchdog();
     this.releaseCommunicationStream();
     if (this.speakTimer !== null) {
       window.clearTimeout(this.speakTimer);
@@ -374,7 +406,7 @@ class SpeechService {
     const { text, englishFallbackText, language, speed, loudspeaker, onStart, onEnd } = params;
     this.stop();
     const token = this.currentPlaybackToken;
-    const volume = loudspeaker ? 1.0 : 0.65;
+    const volume = loudspeaker ? 1.0 : 0.72;
 
     if (!text.trim()) {
       onEnd?.();
@@ -421,18 +453,29 @@ class SpeechService {
           this.activeAudio = audio;
           this.activeObjectUrl = result.url;
 
-          audio.onended = () => {
+          let audioFinished = false;
+          const finishAudio = () => {
+            if (audioFinished) return;
+            audioFinished = true;
+            this.clearWatchdog();
             if (token === this.currentPlaybackToken) {
               this.stop();
               onEnd?.();
             }
           };
-          audio.onerror = () => {
-            if (token === this.currentPlaybackToken) {
-              this.stop();
-              onEnd?.();
+
+          audio.onloadedmetadata = () => {
+            if (token === this.currentPlaybackToken && Number.isFinite(audio.duration) && audio.duration > 0) {
+              this.clearWatchdog();
+              this.watchdogTimer = window.setTimeout(
+                finishAudio,
+                Math.ceil((audio.duration / audio.playbackRate) * 1000) + 3500,
+              );
             }
           };
+          audio.onended = finishAudio;
+          audio.onerror = finishAudio;
+          this.watchdogTimer = window.setTimeout(finishAudio, 20000);
 
           onStart?.();
           await audio.play();
@@ -444,6 +487,9 @@ class SpeechService {
             voiceName: `Groq AI Female (${prettyName})`,
           };
         } catch {
+          this.clearWatchdog();
+          this.activeAudio = null;
+          this.activeObjectUrl = null;
           URL.revokeObjectURL(result.url);
         }
       }
@@ -521,11 +567,14 @@ class SpeechService {
       if (ended) return;
       ended = true;
       this.clearKeepAlive();
+      this.clearWatchdog();
       this.releaseCommunicationStream();
       if (this.activeUtterance === utterance) {
         this.activeUtterance = null;
       }
-      onEnd?.();
+      if (token === this.currentPlaybackToken) {
+        onEnd?.();
+      }
     };
 
     utterance.onstart = () => {
@@ -543,6 +592,10 @@ class SpeechService {
         window.speechSynthesis.resume?.();
         window.speechSynthesis.speak(utterance);
         onStart?.();
+        const startedAt = Date.now();
+        const maxMs = Math.max(12000, spokenText.length * 140 + 3500);
+        this.clearWatchdog();
+        this.watchdogTimer = window.setTimeout(finish, maxMs);
         this.clearKeepAlive();
         this.keepAliveTimer = window.setInterval(() => {
           if (token !== this.currentPlaybackToken) {
@@ -552,7 +605,14 @@ class SpeechService {
           if (window.speechSynthesis.paused) {
             window.speechSynthesis.resume();
           }
-        }, 3500);
+          if (
+            Date.now() - startedAt > 1800 &&
+            !window.speechSynthesis.speaking &&
+            !window.speechSynthesis.pending
+          ) {
+            finish();
+          }
+        }, 1500);
       } catch {
         finish();
       }

@@ -35,12 +35,51 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
-function isLikelyEcho(spoken: string, lastAiText: string): boolean {
+function isLikelyEcho(spoken: string, lastAiText: string, aiSpeechEndedAt: number): boolean {
   const a = spoken.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
   const b = lastAiText.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
   if (!a || !b) return false;
-  if (a.length >= 12 && b.includes(a)) return true;
+  const msSinceAiEnded = Date.now() - aiSpeechEndedAt;
+  if (msSinceAiEnded < 280) return true;
+  if (a.length >= 8 && b.includes(a)) return true;
+  if (msSinceAiEnded < 2200) {
+    const wordsA = a.split(/\s+/).filter((w) => w.length >= 3);
+    const wordsB = new Set(b.split(/\s+/));
+    if (wordsA.length >= 2) {
+      const overlap = wordsA.filter((w) => wordsB.has(w)).length;
+      if (overlap / wordsA.length >= 0.65) return true;
+    }
+  }
   return false;
+}
+
+function buildFallbackReply(spoken: string, callerName: string, language: VoiceLanguage): {
+  reply: string;
+  confirmedDone: boolean;
+  needsFollowUp: boolean;
+} {
+  const lower = spoken.toLowerCase();
+  const isDeferred = /\b(not|no|later|busy|can't|cannot|unable|extra|hard|difficult|finished|refill|after|mins|minutes|hour|hours)\b/i.test(
+    lower,
+  );
+  if (isDeferred) {
+    return {
+      reply:
+        language === 'ta'
+          ? `Seri, parava illa. Naan ${callerName}-kitta solliduren. Vera edhavadhu udhavi venuma?`
+          : `No problem at all, I will let ${callerName} know right away. Would you like me to remind you later?`,
+      confirmedDone: false,
+      needsFollowUp: true,
+    };
+  }
+  return {
+    reply:
+      language === 'ta'
+        ? `Romba nalla vishayam! Thanni niraiya kudichittu care eduthukkonga. Vera edhavadhu sollalama?`
+        : `That's great to hear! Remember to drink a full glass of water too. Let me know if you need anything else.`,
+    confirmedDone: true,
+    needsFollowUp: false,
+  };
 }
 
 export const ActiveVoiceReminderScreen: React.FC = () => {
@@ -72,27 +111,44 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isPreparing, setIsPreparing] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [conversationResolved, setConversationResolved] = useState(false);
-  const [handsFreeMic, setHandsFreeMic] = useState(true);
   const [loudspeaker, setLoudspeaker] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
 
   const [spokenMessage, setSpokenMessage] = useState(fallbackMessage);
   const [history, setHistory] = useState<VoiceTurn[]>([]);
-  const [confirmedDone, setConfirmedDone] = useState<boolean>(true);
+  const [confirmedDone, setConfirmedDone] = useState<boolean>(false);
   const [needsFollowUp, setNeedsFollowUp] = useState<boolean>(false);
   const [snoozeMinutes, setSnoozeMinutes] = useState<number | undefined>(undefined);
   const [aiReportSummary, setAiReportSummary] = useState<string>('');
 
   const mountedRef = useRef(true);
   const openingTriggeredRef = useRef(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const groqAvailableRef = useRef<boolean | null>(null);
+
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const sampleBufRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const monitorTimerRef = useRef<number | null>(null);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recorderModeRef = useRef<'none' | 'listening' | 'barge'>('none');
   const recordedChunksRef = useRef<Blob[]>([]);
+  const discardOnStopRef = useRef(false);
+  const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const listenRestartTimerRef = useRef<number | null>(null);
+
+  const isSpeakingRef = useRef(false);
+  const isPreparingRef = useRef(false);
+  const resolvedRef = useRef(false);
+  const ttsStartedAtRef = useRef(0);
+  const aiSpeechEndedAtRef = useRef(0);
+  const interactionTokenRef = useRef(0);
+
   const loudspeakerRef = useRef(loudspeaker);
   loudspeakerRef.current = loudspeaker;
-  const handsFreeRef = useRef(handsFreeMic);
-  handsFreeRef.current = handsFreeMic;
   const historyRef = useRef<VoiceTurn[]>(history);
   historyRef.current = history;
   const activeLangRef = useRef(activeCallLanguage);
@@ -100,30 +156,85 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   const lastAiTextRef = useRef(spokenMessage);
   lastAiTextRef.current = spokenMessage;
 
-  const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore
-      }
-      recognitionRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // Ignore
-      }
-    }
-    setIsListening(false);
+  const ensureGroqReady = useCallback(async (): Promise<boolean> => {
+    if (groqAvailableRef.current !== null) return groqAvailableRef.current;
+    const ok = await isGroqServerConfigured();
+    groqAvailableRef.current = ok;
+    return ok;
   }, []);
 
-  const handleVoiceInputRef = useRef<(spoken: string) => Promise<void>>(async () => {});
+  const cancelActiveRecorder = useCallback(() => {
+    if (listenRestartTimerRef.current !== null) {
+      window.clearTimeout(listenRestartTimerRef.current);
+      listenRestartTimerRef.current = null;
+    }
+    if (speechRecRef.current) {
+      const rec = speechRecRef.current;
+      speechRecRef.current = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    if (mediaRecorderRef.current) {
+      const mr = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      recorderModeRef.current = 'none';
+      discardOnStopRef.current = true;
+      mr.ondataavailable = null;
+      mr.onstop = null;
+      if (mr.state !== 'inactive') {
+        try {
+          mr.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    if (mountedRef.current) {
+      setIsListening(false);
+    }
+  }, []);
 
-  const startAutoVoiceListening = useCallback(() => {
-    if (!mountedRef.current || !handsFreeRef.current) return;
-    if (recognitionRef.current) return;
+  const teardownMicSession = useCallback(() => {
+    cancelActiveRecorder();
+    if (monitorTimerRef.current !== null) {
+      window.clearInterval(monitorTimerRef.current);
+      monitorTimerRef.current = null;
+    }
+    if (micStreamRef.current) {
+      try {
+        micStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Ignore
+      }
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try {
+        void audioCtxRef.current.close();
+      } catch {
+        // Ignore
+      }
+      audioCtxRef.current = null;
+    }
+    analyserRef.current = null;
+    sampleBufRef.current = null;
+    speechService.setExternalMicActive(false);
+  }, [cancelActiveRecorder]);
+
+  const handleVoiceInputRef = useRef<(spoken: string) => Promise<void>>(async () => {});
+  const startListeningCycleRef = useRef<() => void>(() => {});
+
+  const startSpeechRecFallback = useCallback(() => {
+    if (!mountedRef.current || resolvedRef.current || isSpeakingRef.current || isPreparingRef.current) {
+      return;
+    }
+    if (speechRecRef.current) return;
 
     const SpeechRecCtor =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike })
@@ -131,7 +242,10 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
         .webkitSpeechRecognition;
 
-    if (!SpeechRecCtor) return;
+    if (!SpeechRecCtor) {
+      setMicNote('Voice input is not supported in this browser.');
+      return;
+    }
 
     try {
       const rec = new SpeechRecCtor();
@@ -139,89 +253,383 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.continuous = false;
+      let delivered = false;
 
       rec.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript || '';
+        delivered = true;
+        speechRecRef.current = null;
         setIsListening(false);
-        recognitionRef.current = null;
-        if (transcript.trim() && !isLikelyEcho(transcript, lastAiTextRef.current)) {
+        if (
+          transcript.trim() &&
+          !isSpeakingRef.current &&
+          !isPreparingRef.current &&
+          !isLikelyEcho(transcript, lastAiTextRef.current, aiSpeechEndedAtRef.current)
+        ) {
           void handleVoiceInputRef.current(transcript);
-        } else if (mountedRef.current && handsFreeRef.current) {
-          window.setTimeout(() => startAutoVoiceListening(), 400);
+        } else if (mountedRef.current && !resolvedRef.current && !isSpeakingRef.current) {
+          listenRestartTimerRef.current = window.setTimeout(() => startListeningCycleRef.current(), 200);
         }
-      };
-      rec.onerror = (ev) => {
-        setIsListening(false);
-        recognitionRef.current = null;
-        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-          setHandsFreeMic(false);
-          setMicNote('Allow microphone permission to reply by voice.');
-        } else if (ev.error === 'no-speech' && mountedRef.current && handsFreeRef.current) {
-          window.setTimeout(() => startAutoVoiceListening(), 400);
-        }
-      };
-      rec.onend = () => {
-        setIsListening(false);
-        recognitionRef.current = null;
       };
 
-      recognitionRef.current = rec;
+      rec.onerror = (ev) => {
+        speechRecRef.current = null;
+        setIsListening(false);
+        if (ev.error === 'not-allowed') {
+          setMicNote('Allow microphone permission for automatic voice replies.');
+          return;
+        }
+        if (!delivered && mountedRef.current && !resolvedRef.current && !isSpeakingRef.current) {
+          listenRestartTimerRef.current = window.setTimeout(() => startListeningCycleRef.current(), 350);
+        }
+      };
+
+      rec.onend = () => {
+        if (speechRecRef.current === rec) speechRecRef.current = null;
+        setIsListening(false);
+        if (!delivered && mountedRef.current && !resolvedRef.current && !isSpeakingRef.current && !isPreparingRef.current) {
+          listenRestartTimerRef.current = window.setTimeout(() => startListeningCycleRef.current(), 200);
+        }
+      };
+
+      speechRecRef.current = rec;
       rec.start();
       setIsListening(true);
       setMicNote(null);
     } catch {
-      // Ignore auto-start failure
+      speechRecRef.current = null;
     }
   }, []);
 
+  const vadStateRef = useRef({
+    hasSpeech: false,
+    speechFrames: 0,
+    bargeFrames: 0,
+    speechStartedAt: 0,
+    lastVoiceAt: 0,
+    recordingStartedAt: 0,
+  });
+
+  const startRecorderCycle = useCallback((asBarge = false) => {
+    const stream = micStreamRef.current;
+    if (!mountedRef.current || resolvedRef.current) return;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      if (!asBarge) startSpeechRecFallback();
+      return;
+    }
+    if (!asBarge && (isSpeakingRef.current || isPreparingRef.current)) return;
+    if (mediaRecorderRef.current) return;
+
+    try {
+      const recorder = new MediaRecorder(stream);
+      recordedChunksRef.current = [];
+      discardOnStopRef.current = false;
+
+      const now = Date.now();
+      vadStateRef.current = {
+        hasSpeech: asBarge,
+        speechFrames: asBarge ? 2 : 0,
+        bargeFrames: 0,
+        speechStartedAt: asBarge ? now : 0,
+        lastVoiceAt: now,
+        recordingStartedAt: now,
+      };
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+          recorderModeRef.current = 'none';
+        }
+        const shouldDiscard = discardOnStopRef.current;
+        const vad = vadStateRef.current;
+        const speechDurationMs = vad.hasSpeech ? Date.now() - vad.speechStartedAt : 0;
+        const blob = new Blob(recordedChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+
+        if (mountedRef.current) setIsListening(false);
+        if (shouldDiscard || !mountedRef.current || resolvedRef.current) return;
+
+        if (
+          vad.hasSpeech &&
+          speechDurationMs >= 260 &&
+          blob.size > 1000 &&
+          !isSpeakingRef.current &&
+          !isPreparingRef.current
+        ) {
+          isPreparingRef.current = true;
+          setIsPreparing(true);
+          try {
+            const text = await transcribeAudioWithGroq(blob, activeLangRef.current);
+            if (!mountedRef.current) return;
+            if (
+              text.trim() &&
+              !isSpeakingRef.current &&
+              !isLikelyEcho(text, lastAiTextRef.current, aiSpeechEndedAtRef.current)
+            ) {
+              await handleVoiceInputRef.current(text);
+              return;
+            }
+          } catch {
+            // Silently recover & keep continuous listening active
+          }
+          if (mountedRef.current) {
+            isPreparingRef.current = false;
+            setIsPreparing(false);
+          }
+        }
+
+        if (mountedRef.current && !resolvedRef.current && !isSpeakingRef.current && !isPreparingRef.current) {
+          listenRestartTimerRef.current = window.setTimeout(() => startListeningCycleRef.current(), 60);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorderModeRef.current = asBarge ? 'barge' : 'listening';
+      recorder.start(200);
+      setIsListening(true);
+      setMicNote(null);
+    } catch {
+      mediaRecorderRef.current = null;
+      recorderModeRef.current = 'none';
+      if (!asBarge) startSpeechRecFallback();
+    }
+  }, [startSpeechRecFallback]);
+
+  startListeningCycleRef.current = () => startRecorderCycle(false);
+
+  const initContinuousMicSession = useCallback(async () => {
+    if (micStreamRef.current || !navigator.mediaDevices?.getUserMedia) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        startSpeechRecFallback();
+      }
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      micStreamRef.current = stream;
+      speechService.setExternalMicActive(true);
+      void speechService.setEarpieceMode(!loudspeakerRef.current);
+      setMicNote(null);
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => undefined);
+        }
+        audioCtxRef.current = ctx;
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        src.connect(analyser);
+        analyserRef.current = analyser;
+        sampleBufRef.current = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+      }
+
+      if (monitorTimerRef.current !== null) {
+        window.clearInterval(monitorTimerRef.current);
+      }
+
+      monitorTimerRef.current = window.setInterval(() => {
+        if (!mountedRef.current || resolvedRef.current) return;
+        const analyser = analyserRef.current;
+        const sampleBuf = sampleBufRef.current;
+        let rms = 0;
+
+        if (analyser && sampleBuf) {
+          analyser.getByteTimeDomainData(sampleBuf);
+          let sumSq = 0;
+          for (let i = 0; i < sampleBuf.length; i += 1) {
+            const v = (sampleBuf[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          rms = Math.sqrt(sumSq / sampleBuf.length);
+          const normalized = Math.min(1, Math.max(0, (rms - 0.008) * 7.5));
+          setMicLevel(normalized);
+        }
+
+        const now = Date.now();
+
+        // Hands-free Speak-to-Interrupt (Barge-In) while AI is talking
+        if (isSpeakingRef.current && !isPreparingRef.current) {
+          const bargeThreshold = loudspeakerRef.current ? 0.088 : 0.055;
+          if (now - ttsStartedAtRef.current > 650 && rms >= bargeThreshold) {
+            vadStateRef.current.bargeFrames += 1;
+            if (vadStateRef.current.bargeFrames >= 4) {
+              vadStateRef.current.bargeFrames = 0;
+              interactionTokenRef.current += 1;
+              speechService.stop();
+              isSpeakingRef.current = false;
+              setIsSpeaking(false);
+              aiSpeechEndedAtRef.current = now;
+              startRecorderCycle(true);
+            }
+          } else {
+            vadStateRef.current.bargeFrames = 0;
+          }
+          return;
+        }
+
+        if (isPreparingRef.current) return;
+
+        // Active VAD utterance capture & trailing silence detection
+        const mr = mediaRecorderRef.current;
+        if (!mr || mr.state !== 'recording') return;
+
+        const vad = vadStateRef.current;
+        if (rms >= 0.022) {
+          vad.speechFrames += 1;
+          vad.lastVoiceAt = now;
+          if (vad.speechFrames >= 2 && !vad.hasSpeech) {
+            vad.hasSpeech = true;
+            vad.speechStartedAt = now;
+          }
+        }
+
+        const elapsed = now - vad.recordingStartedAt;
+        const silenceMs = now - vad.lastVoiceAt;
+        const endOfUtterance = vad.hasSpeech && silenceMs >= 720 && elapsed >= 900;
+        const maxUtterance = vad.hasSpeech && elapsed >= 9500;
+        const silentRotate = !vad.hasSpeech && elapsed >= 6000;
+
+        if (endOfUtterance || maxUtterance) {
+          discardOnStopRef.current = false;
+          mr.stop();
+        } else if (silentRotate) {
+          // Rotate silent buffer cleanly so header chunk stays fresh
+          discardOnStopRef.current = true;
+          mr.onstop = () => {
+            if (mediaRecorderRef.current === mr) {
+              mediaRecorderRef.current = null;
+              recorderModeRef.current = 'none';
+            }
+            if (mountedRef.current && !resolvedRef.current && !isSpeakingRef.current && !isPreparingRef.current) {
+              startRecorderCycle(false);
+            }
+          };
+          mr.stop();
+        }
+      }, 60);
+
+      if (!isSpeakingRef.current && !isPreparingRef.current && !resolvedRef.current) {
+        startRecorderCycle(false);
+      }
+    } catch {
+      setMicNote('Allow microphone permission so CareConnect can hear your voice.');
+    }
+  }, [startRecorderCycle, startSpeechRecFallback]);
+
   const playSpokenMessage = useCallback(
-    async (text: string, lang: VoiceLanguage, useLoudspeaker: boolean, listenAfter = true) => {
-      if (!text.trim()) return;
-      stopListening();
+    async (
+      text: string,
+      lang: VoiceLanguage,
+      useLoudspeaker: boolean,
+      listenAfter = true,
+      turnToken?: number,
+    ) => {
+      if (!text.trim()) {
+        isPreparingRef.current = false;
+        setIsPreparing(false);
+        if (listenAfter && !resolvedRef.current) startListeningCycleRef.current();
+        return;
+      }
+      if (turnToken !== undefined && turnToken !== interactionTokenRef.current) return;
+
+      cancelActiveRecorder();
+      isSpeakingRef.current = true;
+      vadStateRef.current.bargeFrames = 0;
+      ttsStartedAtRef.current = Date.now();
       speechService.setPreferredVoice(settings.preferredVoice);
-      await speechService.speakHumanVoice({
+
+      const res = await speechService.speakHumanVoice({
         text,
         englishFallbackText: reminder?.messageEn,
         language: lang,
         speed: settings.speakingSpeed,
         loudspeaker: useLoudspeaker,
         onStart: () => {
-          if (mountedRef.current) setIsSpeaking(true);
+          if (mountedRef.current) {
+            isSpeakingRef.current = true;
+            ttsStartedAtRef.current = Date.now();
+            setIsSpeaking(true);
+          }
         },
         onEnd: () => {
+          aiSpeechEndedAtRef.current = Date.now();
+          isSpeakingRef.current = false;
           if (mountedRef.current) {
             setIsSpeaking(false);
-            if (listenAfter && handsFreeRef.current) {
-              window.setTimeout(() => startAutoVoiceListening(), 650);
+            if (listenAfter && !resolvedRef.current) {
+              listenRestartTimerRef.current = window.setTimeout(
+                () => startListeningCycleRef.current(),
+                320,
+              );
             }
           }
         },
       });
+
+      if (!res.supported && mountedRef.current) {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (listenAfter && !resolvedRef.current) {
+          listenRestartTimerRef.current = window.setTimeout(
+            () => startListeningCycleRef.current(),
+            200,
+          );
+        }
+      }
     },
     [
+      cancelActiveRecorder,
       reminder?.messageEn,
       settings.preferredVoice,
       settings.speakingSpeed,
-      startAutoVoiceListening,
-      stopListening,
     ],
   );
 
   const handleVoiceInput = useCallback(
     async (spoken: string) => {
       const clean = spoken.trim();
-      if (!clean || !reminder) return;
+      if (!clean || !reminder) {
+        isPreparingRef.current = false;
+        if (mountedRef.current) setIsPreparing(false);
+        return;
+      }
 
-      stopListening();
+      const myToken = ++interactionTokenRef.current;
+      cancelActiveRecorder();
       setMicNote(null);
       const nextHistory: VoiceTurn[] = [...historyRef.current, { role: 'user', text: clean }];
       setHistory(nextHistory);
+      isPreparingRef.current = true;
       setIsPreparing(true);
 
       let aiReply = '';
       let stopAfter = false;
       try {
-        const groqOk = await isGroqServerConfigured();
+        const groqOk = await ensureGroqReady();
         if (groqOk) {
           const res = await generateHumanSpokenMessage({
             reminder,
@@ -231,6 +639,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
             userSaid: clean,
             isOpening: false,
           });
+          if (myToken !== interactionTokenRef.current) return;
           aiReply = res.reply;
           if (res.reportSummary) {
             setAiReportSummary(res.reportSummary);
@@ -248,103 +657,43 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
           }
           if (res.shouldStopListening) {
             stopAfter = true;
+            resolvedRef.current = true;
             setConversationResolved(true);
-            setHandsFreeMic(false);
-            handsFreeRef.current = false;
           }
         }
       } catch {
-        // Fallback below
+        // Fallback below guarantees audible reply even if network stalls
       }
 
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || myToken !== interactionTokenRef.current) return;
       if (!aiReply) {
-        aiReply = `Thank you for letting me know. I will update ${callerName} right away.`;
-        stopAfter = true;
-        setConversationResolved(true);
-        setHandsFreeMic(false);
-        handsFreeRef.current = false;
+        const fb = buildFallbackReply(clean, callerName, activeLangRef.current);
+        aiReply = fb.reply;
+        if (fb.needsFollowUp) {
+          setConfirmedDone(false);
+          setNeedsFollowUp(true);
+        } else if (fb.confirmedDone) {
+          setConfirmedDone(true);
+          setNeedsFollowUp(false);
+        }
       }
 
+      isPreparingRef.current = false;
       setIsPreparing(false);
       setSpokenMessage(aiReply);
       setHistory((prev) => [...prev, { role: 'assistant', text: aiReply }]);
-      await playSpokenMessage(aiReply, activeLangRef.current, loudspeakerRef.current, !stopAfter);
+      await playSpokenMessage(
+        aiReply,
+        activeLangRef.current,
+        loudspeakerRef.current,
+        !stopAfter,
+        myToken,
+      );
     },
-    [callerName, playSpokenMessage, reminder, stopListening],
+    [callerName, cancelActiveRecorder, ensureGroqReady, playSpokenMessage, reminder],
   );
 
   handleVoiceInputRef.current = handleVoiceInput;
-
-  const toggleVoiceMic = useCallback(async () => {
-    if (isListening) {
-      setHandsFreeMic(false);
-      stopListening();
-      return;
-    }
-
-    setConversationResolved(false);
-    setHandsFreeMic(true);
-    handsFreeRef.current = true;
-    setMicNote(null);
-    speechService.stop();
-    setIsSpeaking(false);
-
-    const SpeechRecCtor =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-        .webkitSpeechRecognition;
-
-    if (SpeechRecCtor) {
-      startAutoVoiceListening();
-      return;
-    }
-
-    const groqOk = await isGroqServerConfigured();
-    if (navigator.mediaDevices?.getUserMedia && groqOk) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
-        recordedChunksRef.current = [];
-        recorder.ondataavailable = (e) => {
-          if (e.data.size > 0) recordedChunksRef.current.push(e.data);
-        };
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          setIsListening(false);
-          const blob = new Blob(recordedChunksRef.current, {
-            type: recorder.mimeType || 'audio/webm',
-          });
-          if (blob.size > 0) {
-            setIsPreparing(true);
-            try {
-              const text = await transcribeAudioWithGroq(blob);
-              setIsPreparing(false);
-              if (text) {
-                void handleVoiceInput(text);
-              }
-            } catch {
-              setIsPreparing(false);
-              setMicNote('Could not understand voice. Please try speaking again.');
-            }
-          }
-        };
-        mediaRecorderRef.current = recorder;
-        recorder.start();
-        setIsListening(true);
-        window.setTimeout(() => {
-          if (recorder.state === 'recording') {
-            recorder.stop();
-          }
-        }, 5000);
-      } catch {
-        setMicNote('Allow microphone access to reply by voice.');
-      }
-    } else {
-      setMicNote('Voice input is not supported in this browser.');
-    }
-  }, [handleVoiceInput, isListening, startAutoVoiceListening, stopListening]);
 
   // Ticking call timer
   useEffect(() => {
@@ -354,25 +703,29 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Guard against StrictMode double-trigger so only ONE female voice plays on call accept
+  // Automatically activate microphone + AI voice when call begins
   useEffect(() => {
     mountedRef.current = true;
     if (openingTriggeredRef.current) {
       return () => {
         mountedRef.current = false;
-        stopListening();
+        teardownMicSession();
         speechService.stop();
       };
     }
     openingTriggeredRef.current = true;
 
+    void initContinuousMicSession();
+
     const startHumanVoice = async () => {
       if (!reminder) return;
+      const myToken = ++interactionTokenRef.current;
+      isPreparingRef.current = true;
       setIsPreparing(true);
       let messageToSpeak = fallbackMessage;
 
       try {
-        const groqOk = await isGroqServerConfigured();
+        const groqOk = await ensureGroqReady();
         if (groqOk) {
           const res = await generateHumanSpokenMessage({
             reminder,
@@ -388,18 +741,25 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
         // Fallback to scheduled reminder message
       }
 
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || myToken !== interactionTokenRef.current) return;
+      isPreparingRef.current = false;
       setIsPreparing(false);
       setSpokenMessage(messageToSpeak);
       setHistory(messageToSpeak ? [{ role: 'assistant', text: messageToSpeak }] : []);
-      await playSpokenMessage(messageToSpeak, activeCallLanguage, loudspeakerRef.current, true);
+      await playSpokenMessage(
+        messageToSpeak,
+        activeCallLanguage,
+        loudspeakerRef.current,
+        true,
+        myToken,
+      );
     };
 
     void startHumanVoice();
 
     return () => {
       mountedRef.current = false;
-      stopListening();
+      teardownMicSession();
       speechService.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,12 +769,16 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     setActiveCallLanguage(nextLang);
     if (!reminder) return;
 
+    const myToken = ++interactionTokenRef.current;
+    cancelActiveRecorder();
+    isPreparingRef.current = true;
     setIsPreparing(true);
     let nextText = await translateTextWithGroq({
       text: spokenMessage || reminder.messageEn,
       targetLanguage: nextLang,
     });
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || myToken !== interactionTokenRef.current) return;
+    isPreparingRef.current = false;
     setIsPreparing(false);
 
     if (!nextText) {
@@ -426,11 +790,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
 
     setSpokenMessage(nextText);
     setHistory((prev) => [...prev, { role: 'assistant', text: nextText }]);
-    await playSpokenMessage(nextText, nextLang, loudspeaker, !conversationResolved);
-  };
-
-  const handleReplay = () => {
-    void playSpokenMessage(spokenMessage, activeCallLanguage, loudspeaker, !conversationResolved);
+    await playSpokenMessage(nextText, nextLang, loudspeaker, !conversationResolved, myToken);
   };
 
   const handleToggleOutputMode = () => {
@@ -439,12 +799,16 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
     loudspeakerRef.current = next;
     void speechService.setEarpieceMode(!next);
     if (isSpeaking && !speechService.isPlayingDirectAudio()) {
-      void playSpokenMessage(spokenMessage, activeCallLanguage, next, !conversationResolved);
+      const myToken = ++interactionTokenRef.current;
+      void playSpokenMessage(spokenMessage, activeCallLanguage, next, !conversationResolved, myToken);
     }
   };
 
   const handleEndCall = () => {
-    stopListening();
+    interactionTokenRef.current += 1;
+    isPreparingRef.current = false;
+    isSpeakingRef.current = false;
+    teardownMicSession();
     speechService.stop();
     const receiverName = reminder?.memberName || 'Receiver';
     const durationStr = formatCallDuration(elapsedSeconds);
@@ -481,6 +845,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
   };
 
   const langOpt = getLanguageOption(activeCallLanguage);
+  const orbScale = isListening ? 1 + micLevel * 0.34 : isSpeaking ? 1.08 : 1;
 
   return (
     <div className="min-h-screen bg-light-primary text-light-on-primary font-body">
@@ -488,7 +853,7 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
         {/* Top Status & 5-Language Selector */}
         <header className="flex items-center justify-between gap-gutter-sm">
           <div className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-on-primary/15 text-light-on-primary">
-            <span className="w-2.5 h-2.5 rounded-full bg-success" aria-hidden="true" />
+            <span className="w-2.5 h-2.5 rounded-full bg-success animate-pulse" aria-hidden="true" />
             <span className="font-mono text-mono-md tabular-nums">
               {formatCallDuration(elapsedSeconds)}
             </span>
@@ -513,13 +878,27 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
           </label>
         </header>
 
-        {/* Clean Phone Call View: Caller Avatar, Name, Status & Voice Waveform */}
+        {/* Live Two-Way Phone Call & Reactive Voice Orb */}
         <section className="flex flex-col items-center text-center gap-gutter-lg my-auto">
-          <Avatar
-            src={callerAvatar}
-            name={callerName}
-            className="w-28 h-28 rounded-full border-4 border-light-on-primary/80 shadow-xl"
-          />
+          <div className="relative flex items-center justify-center w-44 h-44">
+            <div
+              className={`absolute inset-0 rounded-full bg-light-on-primary/15 transition-transform duration-150 ${
+                isSpeaking || isPreparing ? 'animate-pulse' : ''
+              }`}
+              style={{ transform: `scale(${orbScale})` }}
+              aria-hidden="true"
+            />
+            <div
+              className="absolute inset-3 rounded-full bg-light-on-primary/20 transition-transform duration-150"
+              style={{ transform: `scale(${1 + (isListening ? micLevel * 0.18 : 0)})` }}
+              aria-hidden="true"
+            />
+            <Avatar
+              src={callerAvatar}
+              name={callerName}
+              className="relative w-28 h-28 rounded-full border-4 border-light-on-primary/90 shadow-xl"
+            />
+          </div>
 
           <div className="flex flex-col items-center gap-gutter-xs">
             <h1 className="font-display text-display-lg-mobile text-light-on-primary">
@@ -532,67 +911,71 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 {isPreparing
                   ? 'auto_awesome'
-                  : isListening
-                    ? 'mic'
-                    : conversationResolved
-                      ? 'check_circle'
-                      : loudspeaker
-                        ? 'volume_up'
-                        : 'phone_in_talk'}
+                  : isSpeaking
+                    ? loudspeaker
+                      ? 'volume_up'
+                      : 'phone_in_talk'
+                    : isListening
+                      ? 'graphic_eq'
+                      : 'call'}
               </span>
               <span>
                 {isPreparing
-                  ? 'Connecting...'
+                  ? history.length > 0
+                    ? 'Thinking...'
+                    : 'Connecting...'
                   : isSpeaking
                     ? loudspeaker
-                      ? 'Speaking (Loudspeaker)'
-                      : 'Speaking (Earpiece)'
+                      ? 'Speaking (Speaker) — Speak anytime'
+                      : 'Speaking (Earpiece) — Speak anytime'
                     : isListening
-                      ? 'Listening to your voice...'
+                      ? confirmedDone
+                        ? 'Confirmed ✓ • Listening...'
+                        : 'Listening... Speak anytime'
                       : conversationResolved
-                        ? 'Confirmed — Tap End Call'
-                        : 'Tap Speak to Reply'}
+                        ? 'Call Finished — Tap End Call'
+                        : 'Call Connected'}
               </span>
             </span>
           </div>
 
-          {/* Animated Voice Waveform */}
+          {/* Live Voice Waveform */}
           <div
-            className="flex items-center justify-center gap-gutter-xs h-16 px-gutter-md"
+            className="flex items-center justify-center gap-gutter-xs h-12 px-gutter-md"
             aria-label={isSpeaking || isListening ? 'Voice active' : 'Voice ready'}
           >
             <span
-              className={`w-2 h-8 rounded-full bg-light-on-primary/80 ${
+              className={`w-2 h-6 rounded-full bg-light-on-primary/80 ${
                 isSpeaking || isListening ? 'wave-bar' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-14 rounded-full bg-light-on-primary ${
+              className={`w-2 h-11 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-1' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-11 rounded-full bg-light-on-primary/90 ${
+              className={`w-2 h-8 rounded-full bg-light-on-primary/90 ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-2' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-16 rounded-full bg-light-on-primary ${
+              className={`w-2 h-12 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-3' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-10 rounded-full bg-light-on-primary/85 ${
+              className={`w-2 h-8 rounded-full bg-light-on-primary/85 ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-1' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-14 rounded-full bg-light-on-primary ${
+              className={`w-2 h-11 rounded-full bg-light-on-primary ${
                 isSpeaking || isListening ? 'wave-bar wave-bar-delay-2' : 'wave-bar-idle'
               }`}
             />
             <span
-              className={`w-2 h-8 rounded-full bg-light-on-primary/80 ${
+              className={`w-2 h-6 rounded-full bg-light-on-primary/80 ${
                 isSpeaking || isListening ? 'wave-bar' : 'wave-bar-idle'
               }`}
             />
@@ -605,87 +988,49 @@ export const ActiveVoiceReminderScreen: React.FC = () => {
           )}
         </section>
 
-        {/* Bottom Call Controls: Replay + Voice Mic + Earpiece/Speaker + End Call */}
-        <footer className="flex flex-col items-center gap-gutter-lg pb-gutter-sm">
-          <div className="flex items-center justify-center gap-gutter-lg">
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                onClick={handleReplay}
-                className="w-14 h-14 rounded-full bg-light-on-primary/15 text-light-on-primary flex items-center justify-center hover:bg-light-on-primary/25 active:scale-95 transition-transform"
-                aria-label="Replay Message"
+        {/* Bottom Phone Call Controls Only: Earpiece/Speaker + End Call */}
+        <footer className="flex items-center justify-center gap-gutter-lg pb-gutter-sm">
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={handleToggleOutputMode}
+              className={`w-16 h-16 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform ${
+                loudspeaker
+                  ? 'bg-light-surface-container-lowest text-light-primary'
+                  : 'bg-light-on-primary/20 text-light-on-primary border border-light-on-primary/40'
+              }`}
+              aria-label={loudspeaker ? 'Loudspeaker On' : 'Phone Earpiece Mode'}
+            >
+              <span
+                className="material-symbols-outlined text-[28px]"
+                style={loudspeaker ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                aria-hidden="true"
               >
-                <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
-                  replay
-                </span>
-              </button>
-              <span className="font-label text-label-sm text-light-on-primary/85">Replay</span>
-            </div>
-
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void toggleVoiceMic()}
-                disabled={isPreparing}
-                className={`w-16 h-16 rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-transform ${
-                  isListening
-                    ? 'bg-success text-on-success ring-4 ring-light-on-primary/40'
-                    : 'bg-light-surface-container-lowest text-light-primary'
-                }`}
-                aria-label={isListening ? 'Listening' : 'Speak Reply'}
-              >
-                <span
-                  className="material-symbols-outlined text-[30px]"
-                  style={{ fontVariationSettings: "'FILL' 1" }}
-                  aria-hidden="true"
-                >
-                  {isListening ? 'graphic_eq' : 'mic'}
-                </span>
-              </button>
-              <span className="font-label text-label-sm text-light-on-primary/85">
-                {isListening ? 'Listening' : 'Speak'}
+                {loudspeaker ? 'volume_up' : 'phone_in_talk'}
               </span>
-            </div>
-
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                onClick={handleToggleOutputMode}
-                className={`w-14 h-14 rounded-full flex items-center justify-center shadow-sm transition-colors ${
-                  loudspeaker
-                    ? 'bg-light-surface-container-lowest text-light-primary'
-                    : 'bg-light-on-primary/20 text-light-on-primary border border-light-on-primary/40'
-                }`}
-                aria-label={loudspeaker ? 'Loudspeaker On' : 'Phone Earpiece Mode'}
-              >
-                <span
-                  className="material-symbols-outlined text-[26px]"
-                  style={loudspeaker ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                  aria-hidden="true"
-                >
-                  {loudspeaker ? 'volume_up' : 'phone_in_talk'}
-                </span>
-              </button>
-              <span className="font-label text-label-sm text-light-on-primary/85">
-                {loudspeaker ? 'Speaker' : 'Earpiece'}
-              </span>
-            </div>
+            </button>
+            <span className="font-label text-label-sm text-light-on-primary/90">
+              {loudspeaker ? 'Speaker' : 'Earpiece'}
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleEndCall}
-            className="w-full min-h-14 rounded-full bg-call-decline text-on-call-decline shadow-xl flex items-center justify-center gap-gutter-sm hover:opacity-95 active:scale-[0.98] transition-transform duration-state-change ease-state-change"
-          >
-            <span
-              className="material-symbols-outlined text-[24px]"
-              style={{ fontVariationSettings: "'FILL' 1" }}
-              aria-hidden="true"
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={handleEndCall}
+              aria-label="End Call"
+              className="w-20 h-16 rounded-full bg-call-decline text-on-call-decline shadow-xl flex items-center justify-center hover:opacity-95 active:scale-95 transition-transform duration-state-change ease-state-change"
             >
-              call_end
-            </span>
-            <span className="font-label text-label-lg">End Call</span>
-          </button>
+              <span
+                className="material-symbols-outlined text-[30px]"
+                style={{ fontVariationSettings: "'FILL' 1" }}
+                aria-hidden="true"
+              >
+                call_end
+              </span>
+            </button>
+            <span className="font-label text-label-sm text-light-on-primary/90">End Call</span>
+          </div>
         </footer>
       </main>
     </div>

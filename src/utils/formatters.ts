@@ -1,6 +1,30 @@
 import { Reminder, RepeatFrequency } from '../types';
 import { getTodayDateStr, getYesterdayDateStr } from '../data/categories';
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+export function getIstClock(date = new Date()): {
+  dateStr: string;
+  hhmm: string;
+  hours: number;
+  minutes: number;
+  dayOfWeek: number;
+} {
+  const d = new Date(date.getTime() + IST_OFFSET_MS);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hours = d.getUTCHours();
+  const minutes = d.getUTCMinutes();
+  return {
+    dateStr: `${y}-${m}-${day}`,
+    hhmm: `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`,
+    hours,
+    minutes,
+    dayOfWeek: d.getUTCDay(),
+  };
+}
+
 export function formatTime12h(time24: string): string {
   const [hStr, mStr] = time24.split(':');
   const h = Number(hStr);
@@ -8,20 +32,31 @@ export function formatTime12h(time24: string): string {
   if (Number.isNaN(h) || Number.isNaN(m)) return time24;
   const period = h >= 12 ? 'PM' : 'AM';
   const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period} IST`;
+}
+
+export function formatIstTimestamp(isoOrDate: string | Date, includeDate = false): string {
+  const dt = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(dt.getTime())) return '';
+  const formatted = dt.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    ...(includeDate ? { month: 'short', day: 'numeric' } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+  return `${formatted.toUpperCase()} IST`;
 }
 
 export function getGreeting(): string {
-  const hour = new Date().getHours();
+  const { hours: hour } = getIstClock();
   if (hour < 12) return 'Good Morning';
   if (hour < 17) return 'Good Afternoon';
   return 'Good Evening';
 }
 
 export function getTomorrowDateStr(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return getIstClock(new Date(Date.now() + 24 * 60 * 60 * 1000)).dateStr;
 }
 
 export function formatScheduleLabel(reminder: Reminder): string {
@@ -38,9 +73,13 @@ export function formatScheduleLabel(reminder: Reminder): string {
   if (reminder.date === tomorrow) return `Tomorrow at ${timeStr}`;
   if (reminder.date === yesterday) return `Yesterday at ${timeStr}`;
 
-  const parsed = new Date(`${reminder.date}T00:00:00`);
+  const parsed = new Date(`${reminder.date}T00:00:00Z`);
   if (!Number.isNaN(parsed.getTime())) {
-    const label = parsed.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+    const label = parsed.toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      month: 'short',
+      day: 'numeric',
+    });
     return `${label} at ${timeStr}`;
   }
   return `${reminder.date} at ${timeStr}`;
@@ -49,16 +88,15 @@ export function formatScheduleLabel(reminder: Reminder): string {
 export function isReminderDueNow(reminder: Reminder, now: Date): boolean {
   if (reminder.status !== 'upcoming') return false;
 
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  const currentHHMM = `${hh}:${mm}`;
+  const ist = getIstClock(now);
+  const currentHHMM = ist.hhmm;
   if (reminder.time !== currentHHMM) return false;
 
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayStr = ist.dateStr;
   const currentKey = `${todayStr} ${currentHHMM}`;
   if (reminder.lastTriggeredKey === currentKey) return false;
 
-  const dayOfWeek = now.getDay(); // 0 = Sun, 6 = Sat
+  const dayOfWeek = ist.dayOfWeek; // 0 = Sun, 6 = Sat
   const repeat: RepeatFrequency = reminder.repeat;
 
   if (repeat === 'once') {
@@ -71,8 +109,8 @@ export function isReminderDueNow(reminder: Reminder, now: Date): boolean {
     return reminder.date <= todayStr && dayOfWeek >= 1 && dayOfWeek <= 5;
   }
   if (repeat === 'weekly') {
-    const start = new Date(`${reminder.date}T00:00:00`);
-    return reminder.date <= todayStr && start.getDay() === dayOfWeek;
+    const start = new Date(`${reminder.date}T00:00:00Z`);
+    return reminder.date <= todayStr && start.getUTCDay() === dayOfWeek;
   }
   return false;
 }
@@ -81,8 +119,8 @@ export function getNextUpcomingReminder(reminders: Reminder[]): Reminder | undef
   const upcoming = reminders.filter((r) => r.status === 'upcoming');
   if (upcoming.length === 0) return undefined;
 
-  const now = new Date();
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const ist = getIstClock();
+  const nowMinutes = ist.hours * 60 + ist.minutes;
 
   const sorted = [...upcoming].sort((a, b) => {
     const [ah, am] = a.time.split(':').map(Number);

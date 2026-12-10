@@ -11,7 +11,7 @@ import {
   VoiceLanguage,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../data/categories';
-import { formatCallDuration, formatTime12h, isReminderDueNow } from '../utils/formatters';
+import { formatCallDuration, formatTime12h, getIstClock, isReminderDueNow } from '../utils/formatters';
 import { ringtoneService } from '../services/ringtoneService';
 import { speechService } from '../services/speechService';
 import {
@@ -686,9 +686,9 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       if (supabaseReady) {
         if (report?.snoozeMinutes) {
-          const snoozed = new Date(Date.now() + report.snoozeMinutes * 60000);
-          const sDate = `${snoozed.getFullYear()}-${String(snoozed.getMonth() + 1).padStart(2, '0')}-${String(snoozed.getDate()).padStart(2, '0')}`;
-          const sTime = `${String(snoozed.getHours()).padStart(2, '0')}:${String(snoozed.getMinutes()).padStart(2, '0')}`;
+          const snoozedIst = getIstClock(new Date(Date.now() + report.snoozeMinutes * 60000));
+          const sDate = snoozedIst.dateStr;
+          const sTime = snoozedIst.hhmm;
           void patchReminderRow(reminder.id, {
             status: 'upcoming',
             date: sDate,
@@ -772,9 +772,9 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (activeCallReminder) {
         const completedAt = new Date().toISOString();
         if (report?.snoozeMinutes) {
-          const snoozed = new Date(Date.now() + report.snoozeMinutes * 60000);
-          const sDate = `${snoozed.getFullYear()}-${String(snoozed.getMonth() + 1).padStart(2, '0')}-${String(snoozed.getDate()).padStart(2, '0')}`;
-          const sTime = `${String(snoozed.getHours()).padStart(2, '0')}:${String(snoozed.getMinutes()).padStart(2, '0')}`;
+          const snoozedIst = getIstClock(new Date(Date.now() + report.snoozeMinutes * 60000));
+          const sDate = snoozedIst.dateStr;
+          const sTime = snoozedIst.hhmm;
           setReminders((prev) =>
             prev.map((r) =>
               r.id === activeCallReminder.id
@@ -808,9 +808,8 @@ export const CareConnectProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
       if (!due) return;
 
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const key = `${todayStr} ${hhmm}`;
+      const ist = getIstClock(now);
+      const key = `${ist.dateStr} ${ist.hhmm}`;
 
       setReminders((prev) =>
         prev.map((r) => (r.id === due.id ? { ...r, lastTriggeredKey: key } : r)),

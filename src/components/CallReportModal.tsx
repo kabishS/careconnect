@@ -3,7 +3,7 @@ import { Avatar } from './Avatar';
 import { useCareConnect } from '../context/CareConnectContext';
 import { getCategoryMeta, getLanguageOption } from '../data/categories';
 import { CallLogEntry } from '../types';
-import { formatCallDuration, parseCallReportSummary } from '../utils/formatters';
+import { formatCallDuration, formatIstTimestamp, parseCallReportSummary } from '../utils/formatters';
 
 interface CallReportModalProps {
   report: CallLogEntry | null;
@@ -22,12 +22,7 @@ export const CallReportModal: React.FC<CallReportModalProps> = ({ report, onClos
   const catMeta = linkedReminder ? getCategoryMeta(linkedReminder.category) : null;
   const langLabel = getLanguageOption(report.language).label;
   const { headline, transcriptLines } = parseCallReportSummary(report.summary);
-  const formattedTime = new Date(report.timestamp).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formattedTime = formatIstTimestamp(report.timestamp, true);
 
   const isConfirmed = report.outcome === 'completed' && report.confirmedDone;
   const isFollowUp = report.outcome === 'completed' && !report.confirmedDone;

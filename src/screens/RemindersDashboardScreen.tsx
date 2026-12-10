@@ -7,6 +7,7 @@ import { getCategoryMeta, getLanguageOption } from '../data/categories';
 import { CallLogEntry, ReminderStatus } from '../types';
 import {
   formatCallDuration,
+  formatIstTimestamp,
   formatScheduleLabel,
   formatTime12h,
   parseCallReportSummary,
@@ -227,10 +228,7 @@ export const RemindersDashboardScreen: React.FC = () => {
                         <p className="font-body text-label-sm text-light-on-surface-variant">
                           {getLanguageOption(log.language).shortLabel} • Duration{' '}
                           {formatCallDuration(log.durationSeconds)} •{' '}
-                          {new Date(log.timestamp).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {formatIstTimestamp(log.timestamp)}
                         </p>
                       </div>
                       <span

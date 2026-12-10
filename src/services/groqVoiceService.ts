@@ -63,8 +63,12 @@ export async function generateHumanSpokenMessage(params: {
   };
 }
 
-export async function transcribeAudioWithGroq(audioBlob: Blob): Promise<string> {
-  const response = await fetch('/api/ai/transcribe', {
+export async function transcribeAudioWithGroq(
+  audioBlob: Blob,
+  language?: VoiceLanguage,
+): Promise<string> {
+  const qs = language ? `?lang=${encodeURIComponent(language)}` : '';
+  const response = await fetch(`/api/ai/transcribe${qs}`, {
     method: 'POST',
     headers: {
       'Content-Type': audioBlob.type || 'audio/webm',
