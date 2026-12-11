@@ -8,6 +8,7 @@ server/.push-store.json
 server/.auth-pins.json
 versionreport.txt
 careconnect.txt
+renderenv.txt
 android/.gradle/
 android/build/
 android/app/build/

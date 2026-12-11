@@ -45,6 +45,7 @@ export const SettingsScreen = () => {
   const [voiceTestStatus, setVoiceTestStatus] = useState(null);
   const [groqTermsUrl, setGroqTermsUrl] = useState(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinSaveStatus, setPinSaveStatus] = useState(null);
   const [istClockText, setIstClockText] = useState(() => formatIstTimeWithSeconds());
@@ -588,8 +589,18 @@ export const SettingsScreen = () => {
           <h2 className="h5 fw-bold mb-0">Family Security PIN</h2>
           <div className="cc-card p-3 d-flex flex-column gap-2">
             <p className="small text-secondary mb-0">
-              Update the 4-digit PIN required when signing in with {user.phone || 'your phone'}.
+              Enter your current 4-digit PIN to change it for {user.phone || 'your phone'}.
             </p>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="Current 4-digit PIN (if set)"
+              className="form-control cc-form-control cc-font-mono"
+              style={{ letterSpacing: '0.25em' }}
+            />
             <div className="d-flex align-items-center gap-2">
               <input
                 type="password"
@@ -605,7 +616,7 @@ export const SettingsScreen = () => {
                 type="button"
                 onClick={() => {
                   if (!validatePinFormat(newPin)) {
-                    setPinSaveStatus('Enter exactly 4 numbers (0-9).');
+                    setPinSaveStatus('Enter exactly 4 numbers (0-9) for new PIN.');
                     return;
                   }
                   void fetch('/api/auth/set-pin', {
@@ -614,16 +625,19 @@ export const SettingsScreen = () => {
                     body: JSON.stringify({
                       phone: user.phone,
                       pin: newPin,
-                      signedInOverride: true,
+                      ...(validatePinFormat(currentPin)
+                        ? { currentPin }
+                        : { signedInOverride: false }),
                     }),
                   })
                     .then(async (res) => {
                       const data = await res.json().catch(() => ({}));
                       if (res.ok && data.ok) {
+                        setCurrentPin('');
                         setNewPin('');
-                        setPinSaveStatus('4-digit Family PIN saved securely.');
+                        setPinSaveStatus('4-digit Family PIN updated securely.');
                       } else {
-                        setPinSaveStatus(data.error || 'Could not update PIN.');
+                        setPinSaveStatus(data.error || 'Enter your current 4-digit PIN first.');
                       }
                     })
                     .catch(() => setPinSaveStatus('Network error while saving PIN.'));
@@ -642,6 +656,29 @@ export const SettingsScreen = () => {
           </div>
         </section>
 
+        {/* Android APK Download */}
+        {!isRunningInNativeAndroidApp() && (
+          <section aria-label="Android APK" className="d-flex flex-column gap-2">
+            <h2 className="h5 fw-bold mb-0">CareConnect Android App (APK)</h2>
+            <div className="cc-card p-3 d-flex align-items-center justify-content-between gap-2">
+              <div className="min-w-0">
+                <div className="fw-bold small">Install Android APK for Lockscreen Calls</div>
+                <div className="small text-secondary">
+                  APK enables WhatsApp-style full-screen call UI over locked screens &amp; exact IST alarms.
+                </div>
+              </div>
+              <a
+                href="https://github.com/kabishS/careconnect/actions"
+                target="_blank"
+                rel="noreferrer"
+                className="btn cc-btn-soft btn-sm px-3 flex-shrink-0"
+              >
+                Get APK
+              </a>
+            </div>
+          </section>
+        )}
+
         {/* Logout */}
         <section className="pt-1">
           <button
@@ -655,7 +692,7 @@ export const SettingsScreen = () => {
             </span>
             <span>Log Out</span>
           </button>
-          <p className="mt-2 text-center cc-font-mono small text-secondary mb-0">v.0.07</p>
+          <p className="mt-2 text-center cc-font-mono small text-secondary mb-0">v.0.08</p>
         </section>
       </main>
 
