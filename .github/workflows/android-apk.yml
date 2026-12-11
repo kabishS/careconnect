@@ -6,6 +6,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -39,3 +42,14 @@ jobs:
           name: CareConnect-v0.08-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish Direct Download APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk /tmp/CareConnect.apk
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest /tmp/CareConnect.apk --clobber
+          else
+            gh release create latest /tmp/CareConnect.apk --title "CareConnect Android App (Latest)" --notes "Direct Android APK install for CareConnect."
+          fi

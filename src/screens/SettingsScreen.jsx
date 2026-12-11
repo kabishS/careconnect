@@ -662,18 +662,21 @@ export const SettingsScreen = () => {
             <h2 className="h5 fw-bold mb-0">CareConnect Android App (APK)</h2>
             <div className="cc-card p-3 d-flex align-items-center justify-content-between gap-2">
               <div className="min-w-0">
-                <div className="fw-bold small">Install Android APK for Lockscreen Calls</div>
+                <div className="fw-bold small">Install CareConnect Android App</div>
                 <div className="small text-secondary">
-                  APK enables WhatsApp-style full-screen call UI over locked screens &amp; exact IST alarms.
+                  Tap Install App to download &amp; install the APK for WhatsApp-style lockscreen calls.
                 </div>
               </div>
               <a
-                href="https://github.com/kabishS/careconnect/actions"
-                target="_blank"
-                rel="noreferrer"
-                className="btn cc-btn-soft btn-sm px-3 flex-shrink-0"
+                href="https://github.com/kabishS/careconnect/releases/latest/download/CareConnect.apk"
+                download="CareConnect.apk"
+                className="btn cc-btn-primary btn-sm px-3 d-inline-flex align-items-center gap-1 flex-shrink-0"
+                style={{ minHeight: '40px' }}
               >
-                Get APK
+                <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">
+                  download
+                </span>
+                <span>Install App</span>
               </a>
             </div>
           </section>
