@@ -47,26 +47,6 @@ function loadStore() {
 }
 
 let storeCache = loadStore();
-const pendingNativeCalls = new Map();
-
-function queueNativePendingCall(targetPhone, reminder) {
-  const digits = phoneDigits(targetPhone || reminder?.memberPhone || '');
-  if (!digits || !reminder) return;
-  pendingNativeCalls.set(digits, {
-    reminder,
-    queuedAt: Date.now(),
-  });
-}
-
-function popNativePendingCall(phone) {
-  const digits = phoneDigits(phone);
-  if (!digits) return null;
-  const entry = pendingNativeCalls.get(digits);
-  if (!entry) return null;
-  pendingNativeCalls.delete(digits);
-  if (Date.now() - entry.queuedAt > 95_000) return null;
-  return entry.reminder;
-}
 
 function saveStore() {
   writeJsonFile(STORE_FILE, storeCache);
@@ -744,17 +724,6 @@ export function createPushMiddleware(getConfig) {
         }
         const subs = await listSubscriptionsForPhone(sb, targetPhone);
         if (subs.length === 0) {
-          if (delaySec > 0) {
-            setTimeout(() => {
-              queueNativePendingCall(targetPhone, reminder);
-            }, delaySec * 1000);
-            return sendJson(res, 200, {
-              ok: true,
-              scheduledInSeconds: delaySec,
-              targetDevices: 0,
-            });
-          }
-          queueNativePendingCall(targetPhone, reminder);
           return sendJson(res, 200, {
             ok: true,
             sent: 0,
@@ -765,7 +734,6 @@ export function createPushMiddleware(getConfig) {
 
         if (delaySec > 0) {
           setTimeout(() => {
-            queueNativePendingCall(targetPhone, reminder);
             void sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder, {
               forceNotification: Boolean(body.forceNotification),
             });
@@ -777,76 +745,10 @@ export function createPushMiddleware(getConfig) {
           });
         }
 
-        queueNativePendingCall(targetPhone, reminder);
         const result = await sendCallPushToSubscriptions(sb, vapid, fcmAccount, subs, reminder, {
           forceNotification: Boolean(body.forceNotification),
         });
         return sendJson(res, 200, { ok: true, ...result });
-      }
-
-      if (urlPath === '/api/push/pending' && req.method === 'GET') {
-        const params = new URLSearchParams(queryStr);
-        const phone = params.get('phone') || '';
-        const digits = phoneDigits(phone);
-        if (digits.length < 7) {
-          return sendJson(res, 400, { error: 'Valid phone required.' });
-        }
-
-        const pendingCall = popNativePendingCall(digits);
-        const reminderMap = new Map();
-        for (const r of storeCache.reminders) {
-          if (phoneDigits(r.memberPhone) === digits) {
-            reminderMap.set(r.id, r);
-          }
-        }
-        if (sb) {
-          try {
-            const { data } = await sb.from('reminders').select('*').in('status', ['upcoming', 'missed']);
-            for (const row of data || []) {
-              if (phoneDigits(row.member_phone) !== digits) continue;
-              reminderMap.set(row.id, {
-                id: row.id,
-                title: row.title,
-                memberName: row.member_name,
-                memberPhone: row.member_phone,
-                callerName: 'CareConnect',
-                callerAvatarUrl: '',
-                category: row.category,
-                language: row.language,
-                date: row.date,
-                time: row.time,
-                repeat: row.repeat,
-                status: row.status,
-                messagePreview: row.language === 'en' ? row.message_en : row.message_ta || row.message_en,
-              });
-            }
-          } catch {
-            // Keep cached reminders on transient DB error
-          }
-        }
-
-        const remindersList = Array.from(reminderMap.values()).map((r) => ({
-          id: r.id,
-          title: r.title,
-          memberName: r.memberName,
-          memberPhone: r.memberPhone,
-          callerName: r.callerName || 'CareConnect',
-          callerAvatarUrl: r.callerAvatarUrl || '',
-          category: r.category || 'medicine',
-          language: r.language || 'en',
-          date: r.date,
-          time: r.time,
-          repeat: r.repeat || 'once',
-          status: r.status || 'upcoming',
-          messagePreview:
-            r.messagePreview || (r.language === 'en' ? r.messageEn : r.messageTa || r.messageEn) || '',
-        }));
-
-        return sendJson(res, 200, {
-          ok: true,
-          pendingCall,
-          reminders: remindersList,
-        });
       }
 
       if (urlPath === '/api/push/reminder' && req.method === 'GET') {

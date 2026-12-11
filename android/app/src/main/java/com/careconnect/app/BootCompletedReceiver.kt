@@ -7,6 +7,5 @@ import android.content.Intent
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ExactAlarmScheduler.rescheduleAll(context)
-        CallSyncAlarmReceiver.scheduleNext(context)
     }
 }

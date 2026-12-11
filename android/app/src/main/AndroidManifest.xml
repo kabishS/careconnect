@@ -17,8 +17,7 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@drawable/ic_careconnect_call"
         android:label="CareConnect"
         android:supportsRtl="true"
         android:theme="@style/Theme.CareConnect"
@@ -65,10 +64,6 @@
 
         <receiver
             android:name=".ExactCallAlarmReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".CallSyncAlarmReceiver"
             android:exported="false" />
 
         <receiver

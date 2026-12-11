@@ -240,8 +240,6 @@ export const SetReminderScreen = () => {
         lastTriggeredKey: undefined,
       });
       setSavedReminder(saved);
-      speechService.stop();
-      navigate('reminders');
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save reminder.');
     } finally {
