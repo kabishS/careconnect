@@ -360,18 +360,6 @@ export const CareConnectProvider = ({ children }) => {
     [persistSession, refreshWorkspaceForUser],
   );
 
-  const lookupAccountByPhone = useCallback(
-    async (phone) => {
-      setDbError(null);
-      const found = await findUserByPhone(phone);
-      if (found) {
-        await completeSignIn(found);
-      }
-      return found;
-    },
-    [completeSignIn],
-  );
-
   const saveUserProfile = useCallback(
     async (input) => {
       setDbError(null);
@@ -825,7 +813,6 @@ export const CareConnectProvider = ({ children }) => {
         user,
         peekAccountByPhone,
         completeSignIn,
-        lookupAccountByPhone,
         saveUserProfile,
         logout,
         familyMembers,

@@ -47,17 +47,6 @@ export function triggerNativeAndroidFullScreenCall(reminder) {
   }
 }
 
-export function canNativeAndroidUseFullScreenIntent() {
-  if (typeof window === 'undefined' || !window.CareConnectAndroid?.canUseFullScreenIntent) {
-    return false;
-  }
-  try {
-    return window.CareConnectAndroid.canUseFullScreenIntent();
-  } catch {
-    return false;
-  }
-}
-
 export function openNativeAndroidFullScreenSettings() {
   if (typeof window === 'undefined') return;
   try {
