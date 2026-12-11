@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -18,6 +19,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
@@ -36,9 +38,12 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        applyLockScreenFlagsIfAnswering(intent)
         CallNotificationManager.ensureChannel(this)
         requestRuntimePermissions()
+        promptFullScreenLockPermissionIfNeeded()
         fetchFcmTokenIfAvailable()
+        CallSyncAlarmReceiver.scheduleNext(applicationContext)
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -71,9 +76,51 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyLockScreenFlagsIfAnswering(intent)
         val reminderId = intent.getStringExtra(EXTRA_OPEN_REMINDER_ID) ?: ""
         if (reminderId.isNotBlank()) {
             webView.loadUrl(buildTargetUrl(intent))
+        }
+    }
+
+    private fun applyLockScreenFlagsIfAnswering(intent: Intent?) {
+        val reminderId = intent?.getStringExtra(EXTRA_OPEN_REMINDER_ID) ?: ""
+        if (reminderId.isNotBlank()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            } else {
+                @Suppress("DEPRECATION")
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+                )
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun promptFullScreenLockPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            !CallNotificationManager.canUseFullScreenIntent(this)
+        ) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow Lockscreen Calls")
+                .setMessage(
+                    "To show the WhatsApp-style CareConnect Call page over your locked screen, enable 'Full screen notifications' for CareConnect.",
+                )
+                .setPositiveButton("Allow Now") { _, _ ->
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            Uri.parse("package:$packageName"),
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                    }
+                }
+                .setNegativeButton("Later", null)
+                .show()
         }
     }
 
@@ -122,6 +169,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onUserSignedIn(userId: String, phone: String, name: String) {
             CareConnectConfig.saveUser(applicationContext, userId, phone)
+            CallSyncAlarmReceiver.scheduleNext(applicationContext)
             fetchFcmTokenIfAvailable()
         }
 

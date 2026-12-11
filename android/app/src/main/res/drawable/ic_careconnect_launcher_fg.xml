@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- White CareConnect Heart + Voice Waveform centered inside 108dp adaptive safe zone -->
+    <group
+        android:translateX="22"
+        android:translateY="22">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M32,54 C32,54 10,40.2 10,23.8 C10,16.7 15.6,11 22.6,11 C26.7,11 30.3,13 32,16.1 C33.7,13 37.3,11 41.4,11 C48.4,11 54,16.7 54,23.8 C54,40.2 32,54 32,54 Z" />
+        <path
+            android:strokeColor="#004DB0"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:pathData="M23,29 L23,33 M27.5,25 L27.5,37 M32,22 L32,40 M36.5,25 L36.5,37 M41,29 L41,33" />
+    </group>
+</vector>

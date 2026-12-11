@@ -24,13 +24,16 @@ class ExactCallAlarmReceiver : BroadcastReceiver() {
             val payload = IncomingCallPayload.fromIntent(intent)
             IncomingCallForegroundService.start(context, payload)
 
-            // Also directly surface the lock-screen incoming call Activity immediately
-            val callIntent = payload.writeToIntent(Intent(context, IncomingCallActivity::class.java)).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Best-effort direct activity launch (fullScreenIntent handles restricted OS background launches)
+            try {
+                val callIntent = payload.writeToIntent(Intent(context, IncomingCallActivity::class.java)).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                context.startActivity(callIntent)
+            } catch (_: Exception) {
             }
-            context.startActivity(callIntent)
 
             // Queue the next day's/week's alarm if recurring
             ExactAlarmScheduler.rescheduleAll(context)

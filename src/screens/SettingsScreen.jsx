@@ -695,7 +695,7 @@ export const SettingsScreen = () => {
             </span>
             <span>Log Out</span>
           </button>
-          <p className="mt-2 text-center cc-font-mono small text-secondary mb-0">v.0.08</p>
+          <p className="mt-2 text-center cc-font-mono small text-secondary mb-0">v.0.09</p>
         </section>
       </main>
 

@@ -51,9 +51,10 @@ object CallNotificationManager {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
+        val reqSeed = payload.reminderId.hashCode()
         val fullScreenPending = PendingIntent.getActivity(
             context,
-            100,
+            reqSeed,
             fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -65,7 +66,7 @@ object CallNotificationManager {
         )
         val answerPending = PendingIntent.getBroadcast(
             context,
-            101,
+            reqSeed + 1,
             answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -77,7 +78,7 @@ object CallNotificationManager {
         )
         val declinePending = PendingIntent.getBroadcast(
             context,
-            102,
+            reqSeed + 2,
             declineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

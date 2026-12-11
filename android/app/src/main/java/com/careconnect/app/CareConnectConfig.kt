@@ -137,6 +137,39 @@ object CareConnectConfig {
         return output
     }
 
+    fun getUserPhone(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PHONE, "") ?: ""
+    }
+
+    fun pollPendingAndSyncReminders(context: Context) {
+        val phone = getUserPhone(context)
+        if (phone.isBlank()) return
+        ioExecutor.execute {
+            try {
+                val url = "$BASE_URL/api/push/pending?phone=${java.net.URLEncoder.encode(phone, "UTF-8")}"
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                if (conn.responseCode in 200..299) {
+                    val txt = conn.inputStream.bufferedReader().readText()
+                    val json = JSONObject(txt)
+                    val remArr = json.optJSONArray("reminders")
+                    if (remArr != null) {
+                        ExactAlarmScheduler.syncReminders(context, phone, remArr.toString())
+                    }
+                    val pending = json.optJSONObject("pendingCall")
+                    if (pending != null) {
+                        val payload = IncomingCallPayload.fromJson(pending.toString())
+                        IncomingCallForegroundService.start(context, payload)
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun postJson(endpoint: String, jsonBody: String) {
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
